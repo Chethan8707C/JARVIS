@@ -223,9 +223,10 @@
   }
 
   function setupCanvasDPI() {
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = Math.max(window.devicePixelRatio || 1, 2);
     const isMini = document.body.classList.contains("mini-mode");
-    const size = isMini ? 180 : (currentUiTheme === "jarvis" || currentUiTheme === "ultron") ? 210 : 172;
+    const isHolo = currentUiTheme === "jarvis" || currentUiTheme === "ultron";
+    const size = isMini ? (isHolo ? 184 : 180) : (isHolo ? 224 : 172);
     canvas.width = size * dpr;
     canvas.height = size * dpr;
     const scale = size / 256;
@@ -240,144 +241,321 @@
     return `rgba(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}, ${alpha})`;
   }
 
+  // Precomputed 3D Fibonacci constellation sphere + neighbor web + spark seeds (zero GC per frame)
+  const ORB_NODES = [];
+  const ORB_EDGES = [];
+  const SPARK_SEEDS = [];
+  (() => {
+    const n = 76;
+    const golden = Math.PI * (3 - Math.sqrt(5));
+    for (let i = 0; i < n; i++) {
+      const y = 1 - (i / (n - 1)) * 2;
+      const r = Math.sqrt(Math.max(0, 1 - y * y));
+      const theta = golden * i;
+      ORB_NODES.push({ x: Math.cos(theta) * r, y, z: Math.sin(theta) * r });
+    }
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const dx = ORB_NODES[i].x - ORB_NODES[j].x;
+        const dy = ORB_NODES[i].y - ORB_NODES[j].y;
+        const dz = ORB_NODES[i].z - ORB_NODES[j].z;
+        const distSq = dx * dx + dy * dy + dz * dz;
+        if (distSq < 0.34) {
+          ORB_EDGES.push([i, j, ((i * 7 + j * 13) % 10) / 10]);
+        }
+      }
+    }
+    for (let k = 0; k < 42; k++) {
+      const ph = ((k * 137.5) % 360) * (Math.PI / 180);
+      const rad = 0.56 + ((k * 29) % 44) / 100;
+      const spd = 0.35 + ((k * 17) % 50) / 45;
+      const sz = 0.9 + ((k * 11) % 16) / 10;
+      SPARK_SEEDS.push({ ph, rad, spd, sz, dir: k % 2 === 0 ? 1 : -1 });
+    }
+  })();
+
+  function projectSphere(node, ry, rx, radius, cx, cy) {
+    const cyR = Math.cos(ry);
+    const syR = Math.sin(ry);
+    const cxR = Math.cos(rx);
+    const sxR = Math.sin(rx);
+    const x1 = node.x * cyR - node.z * syR;
+    const z1 = node.x * syR + node.z * cyR;
+    const y2 = node.y * cxR - z1 * sxR;
+    const z2 = node.y * sxR + z1 * cxR;
+    const persp = 1 / (1 - z2 * 0.24);
+    return {
+      sx: cx + x1 * radius * persp,
+      sy: cy + y2 * radius * persp,
+      depth: (z2 + 1) * 0.5,
+    };
+  }
+
+  function drawTiltedGyroRing(cx, cy, rx, ry, tiltRad, spinAngle, cRgb, tracerRgb, width, tracerCount) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(tiltRad);
+    ctx.strokeStyle = rgba(cRgb[0], cRgb[1], cRgb[2], 0.42);
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Bright partial swept arc
+    ctx.strokeStyle = rgba(tracerRgb[0], tracerRgb[1], tracerRgb[2], 0.88);
+    ctx.lineWidth = width + 0.7;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, spinAngle, spinAngle + 1.1);
+    ctx.stroke();
+
+    // Orbital tracer satellites
+    for (let i = 0; i < tracerCount; i++) {
+      const a = spinAngle + (i * Math.PI * 2) / tracerCount;
+      const px = Math.cos(a) * rx;
+      const py = Math.sin(a) * ry;
+      ctx.fillStyle = rgba(255, 255, 255, 0.95);
+      ctx.beginPath();
+      ctx.arc(px, py, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   function drawSonarPlatform(cx, baseY, colorRgb, pulse) {
     const scales = [
-      { rx: 38, ry: 5, a: 0.85 },
-      { rx: 76, ry: 9, a: 0.52 },
-      { rx: 112, ry: 14, a: 0.28 + pulse * 0.12 },
+      { rx: 34, ry: 4.5, a: 0.72 },
+      { rx: 66, ry: 8.5, a: 0.44 },
+      { rx: 98, ry: 12.5, a: 0.22 + pulse * 0.10 },
     ];
     for (let i = 0; i < scales.length; i++) {
       const s = scales[i];
       ctx.save();
       ctx.strokeStyle = rgba(colorRgb[0], colorRgb[1], colorRgb[2], s.a);
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.ellipse(cx, baseY + i * 5, s.rx, s.ry, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx, baseY + i * 4.5, s.rx, s.ry, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
   }
 
   function drawJarvisOrb(cx, cy, tSec, pulse, waveBoost, profile) {
-    const holo = currentState === "THINKING" ? [255, 154, 60] : [53, 184, 255];
-    const bright = currentState === "THINKING" ? [255, 224, 178] : [191, 240, 255];
+    const holo = currentState === "THINKING" ? [255, 165, 65] : [53, 184, 255];
+    const bright = currentState === "THINKING" ? [255, 232, 188] : [205, 244, 255];
+    const goldRim = [255, 206, 112];
+    const oy = cy - 8;
 
-    const haloRadius = 112 + pulse * 6 + waveBoost * 12;
-    const halo = ctx.createRadialGradient(cx, cy, 12, cx, cy, haloRadius);
-    halo.addColorStop(0, rgba(bright[0], bright[1], bright[2], 0.26 + waveBoost * 0.22));
-    halo.addColorStop(0.5, rgba(holo[0], holo[1], holo[2], 0.10));
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+
+    // Ambient spherical bloom
+    const haloR = 114 + pulse * 5 + waveBoost * 10;
+    const halo = ctx.createRadialGradient(cx, oy, 6, cx, oy, haloR);
+    halo.addColorStop(0, rgba(bright[0], bright[1], bright[2], 0.34 + waveBoost * 0.24));
+    halo.addColorStop(0.45, rgba(holo[0], holo[1], holo[2], 0.14 + waveBoost * 0.10));
     halo.addColorStop(1, rgba(holo[0], holo[1], holo[2], 0));
     ctx.fillStyle = halo;
     ctx.beginPath();
-    ctx.arc(cx, cy, haloRadius, 0, Math.PI * 2);
+    ctx.arc(cx, oy, haloR, 0, Math.PI * 2);
     ctx.fill();
 
-    // Wireframe globe ellipses (Hud.dc.html)
-    const pairs = [
-      [76, 75, 0.45],
-      [72, 75, 0.35],
-      [60, 75, 0.45],
-      [44, 75, 0.35],
-      [23, 75, 0.45],
-    ];
+    // Rotating volumetric holographic scan beam (from Age of Ultron reference 1)
     ctx.save();
-    ctx.translate(cx, cy - 6);
-    ctx.rotate(anim.angleOuter * 0.22);
-    for (const [a, b, al] of pairs) {
-      ctx.strokeStyle = rgba(holo[0], holo[1], holo[2], al + waveBoost * 0.2);
-      ctx.lineWidth = 1.2;
+    ctx.translate(cx, oy);
+    ctx.rotate(tSec * 0.42 * Math.max(0.7, anim.speed * 0.7));
+    const cone = ctx.createRadialGradient(0, 0, 4, 0, 0, 96);
+    cone.addColorStop(0, rgba(255, 236, 180, 0.42 + waveBoost * 0.25));
+    cone.addColorStop(0.45, rgba(bright[0], bright[1], bright[2], 0.18));
+    cone.addColorStop(1, rgba(holo[0], holo[1], holo[2], 0));
+    ctx.fillStyle = cone;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, 96, 0.65, 1.12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // 3D Fibonacci Neural Constellation Sphere
+    const rotY = tSec * 0.42 * Math.max(0.6, anim.speed * 0.6);
+    const rotX = 0.28 + Math.sin(tSec * 0.35) * 0.18;
+    const sphereR = 54 + waveBoost * 5;
+    const proj = ORB_NODES.map((nd) => projectSphere(nd, rotY, rotX, sphereR, cx, oy));
+    ctx.lineWidth = 0.8;
+    for (let e = 0; e < ORB_EDGES.length; e++) {
+      const [i, j, phase] = ORB_EDGES[e];
+      const p1 = proj[i];
+      const p2 = proj[j];
+      const depthA = Math.min(p1.depth, p2.depth);
+      if (depthA < 0.18) continue;
+      const shimmer = 0.65 + 0.35 * Math.sin(tSec * 2.4 + phase * 6.28);
+      ctx.strokeStyle = rgba(holo[0], holo[1], holo[2], (0.14 + depthA * 0.42) * shimmer);
       ctx.beginPath();
-      ctx.ellipse(0, 0, a, b, 0, 0, Math.PI * 2);
+      ctx.moveTo(p1.sx, p1.sy);
+      ctx.lineTo(p2.sx, p2.sy);
       ctx.stroke();
+    }
+    for (let i = 0; i < proj.length; i++) {
+      const p = proj[i];
+      if (p.depth < 0.22) continue;
+      const isStar = i % 5 === 0;
+      ctx.fillStyle = rgba(isStar ? 255 : bright[0], isStar ? 255 : bright[1], 255, 0.28 + p.depth * 0.68);
       ctx.beginPath();
-      ctx.ellipse(0, 0, b, a, 0, 0, Math.PI * 2);
+      ctx.arc(p.sx, p.sy, isStar ? 1.7 : 1.0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 72 Precision equatorial gauge ticks (r = 65..74)
+    ctx.save();
+    ctx.translate(cx, oy);
+    ctx.rotate(-anim.angleOuter * 0.35);
+    for (let i = 0; i < 72; i++) {
+      const a = (i / 72) * Math.PI * 2;
+      const major = i % 6 === 0;
+      const rIn = 64;
+      const rOut = major ? 74 + waveBoost * 8 : 69 + waveBoost * 4;
+      ctx.strokeStyle = rgba(bright[0], bright[1], bright[2], major ? 0.85 : 0.42);
+      ctx.lineWidth = major ? 1.8 : 0.9;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * rIn, Math.sin(a) * rIn);
+      ctx.lineTo(Math.cos(a) * rOut, Math.sin(a) * rOut);
       ctx.stroke();
     }
     ctx.restore();
 
-    // Outer segmented holographic rings
+    // Inner bright holo dashed collar (r = 79) + Warm Gold gimbal brackets (r = 90)
     ctx.save();
-    ctx.translate(cx, cy - 6);
-    ctx.rotate(anim.angleOuter * 0.55);
-    ctx.strokeStyle = rgba(holo[0], holo[1], holo[2], 0.72);
-    ctx.lineWidth = 5;
-    ctx.setLineDash([2, 6]);
-    ctx.beginPath();
-    ctx.arc(0, 0, 88, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
-
-    ctx.save();
-    ctx.translate(cx, cy - 6);
+    ctx.translate(cx, oy);
     ctx.rotate(anim.angleMid * 0.8);
-    ctx.shadowBlur = 14;
-    ctx.shadowColor = rgba(bright[0], bright[1], bright[2], 0.9);
-    ctx.strokeStyle = rgba(bright[0], bright[1], bright[2], 0.95);
-    ctx.lineWidth = 5;
-    ctx.setLineDash([55, 110]);
+    ctx.strokeStyle = rgba(bright[0], bright[1], bright[2], 0.88);
+    ctx.lineWidth = 3.2;
+    ctx.setLineDash([28, 12, 6, 12]);
     ctx.beginPath();
-    ctx.arc(0, 0, 102, 0, Math.PI * 2);
+    ctx.arc(0, 0, 79, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.restore();
 
+    // Contrasting warm gold outer stabilizer brackets (from Reference 1 left orb)
     ctx.save();
-    ctx.translate(cx, cy - 6);
-    ctx.rotate(anim.angleInner * 0.5);
-    ctx.strokeStyle = rgba(holo[0], holo[1], holo[2], 0.65);
-    ctx.lineWidth = 2;
-    ctx.setLineDash([120, 32]);
+    ctx.translate(cx, oy);
+    ctx.rotate(anim.angleOuter * 0.45);
+    ctx.strokeStyle = rgba(goldRim[0], goldRim[1], goldRim[2], 0.78);
+    ctx.lineWidth = 2.6;
+    for (const angOff of [0, Math.PI]) {
+      ctx.beginPath();
+      ctx.arc(0, 0, 90, angOff - 0.52, angOff + 0.52);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = rgba(holo[0], holo[1], holo[2], 0.58);
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.arc(0, 0, 111, 0, Math.PI * 2);
+    ctx.arc(0, 0, 95, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.setLineDash([]);
     ctx.restore();
 
-    // Glowing ice-blue core
-    const coreRadius = 29 + pulse * profile.pulseDepth * 7 + waveBoost * 6;
-    ctx.save();
-    ctx.shadowBlur = 20 + waveBoost * 16;
-    ctx.shadowColor = rgba(bright[0], bright[1], bright[2], 0.95);
-    const coreGrad = ctx.createRadialGradient(cx, cy - 6, 3, cx, cy - 6, coreRadius);
-    coreGrad.addColorStop(0, "rgba(255, 255, 255, 0.96)");
-    coreGrad.addColorStop(0.35, rgba(bright[0], bright[1], bright[2], 0.78));
-    coreGrad.addColorStop(1, rgba(holo[0], holo[1], holo[2], 0.08));
+    // Twin Tilted 3D Gyroscope Orbits
+    drawTiltedGyroRing(cx, oy, 108, 28, -0.34, tSec * 1.15, holo, bright, 1.2, 2);
+    drawTiltedGyroRing(cx, oy, 102, 26, 0.42, -tSec * 0.92, bright, goldRim, 1.0, 2);
+
+    // Outward orbiting micro-sparks
+    for (let k = 0; k < 24; k++) {
+      const sd = SPARK_SEEDS[k];
+      const a = sd.ph + tSec * sd.spd * sd.dir;
+      const rr = (60 + sd.rad * 50) * (1 + waveBoost * 0.08);
+      ctx.fillStyle = rgba(k % 4 === 0 ? 255 : holo[0], 240, 255, 0.55);
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(a) * rr, oy + Math.sin(a) * rr, sd.sz * 0.75, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Super-bright lens flare core
+    const coreRadius = 22 + pulse * profile.pulseDepth * 6 + waveBoost * 7;
+    const coreGrad = ctx.createRadialGradient(cx, oy, 1, cx, oy, coreRadius * 1.45);
+    coreGrad.addColorStop(0, "rgba(255, 255, 255, 1)");
+    coreGrad.addColorStop(0.28, rgba(bright[0], bright[1], bright[2], 0.88));
+    coreGrad.addColorStop(0.65, rgba(holo[0], holo[1], holo[2], 0.28));
+    coreGrad.addColorStop(1, rgba(holo[0], holo[1], holo[2], 0));
     ctx.fillStyle = coreGrad;
     ctx.beginPath();
-    ctx.arc(cx, cy - 6, coreRadius, 0, Math.PI * 2);
+    ctx.arc(cx, oy, coreRadius * 1.45, 0, Math.PI * 2);
     ctx.fill();
-    ctx.restore();
 
-    drawSonarPlatform(cx, 232, holo, pulse);
+    ctx.restore();
+    drawSonarPlatform(cx, 224, holo, pulse);
   }
 
   function drawUltronOrb(cx, cy, tSec, pulse, waveBoost, profile) {
-    const ember = [255, 122, 31];
-    const gold = [255, 208, 138];
+    const ember = [255, 118, 28];
+    const gold = [255, 214, 138];
+    const oy = cy - 8;
 
-    const haloRadius = 114 + pulse * 6 + waveBoost * 14;
-    const halo = ctx.createRadialGradient(cx, cy - 6, 12, cx, cy - 6, haloRadius);
-    halo.addColorStop(0, rgba(gold[0], gold[1], gold[2], 0.28 + waveBoost * 0.24));
-    halo.addColorStop(0.45, rgba(ember[0], ember[1], ember[2], 0.14));
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+
+    // Ambient turbulent plasma nebula glow
+    const haloR = 116 + pulse * 6 + waveBoost * 12;
+    const halo = ctx.createRadialGradient(cx, oy, 4, cx, oy, haloR);
+    halo.addColorStop(0, rgba(gold[0], gold[1], gold[2], 0.34 + waveBoost * 0.24));
+    halo.addColorStop(0.45, rgba(ember[0], ember[1], ember[2], 0.16 + waveBoost * 0.12));
     halo.addColorStop(1, rgba(ember[0], ember[1], ember[2], 0));
     ctx.fillStyle = halo;
     ctx.beginPath();
-    ctx.arc(cx, cy - 6, haloRadius, 0, Math.PI * 2);
+    ctx.arc(cx, oy, haloR, 0, Math.PI * 2);
     ctx.fill();
 
-    // Multi-ring Ember chaos core rings (Ember.dc.html)
-    const rings = [
-      { r: 44, w: 4.5, dash: [38, 36], dir: 1.2, c: gold, a: 0.58 },
-      { r: 59, w: 2, dash: [48, 32], dir: -0.9, c: ember, a: 0.75 },
-      { r: 74, w: 5.5, dash: [56, 40], dir: 0.75, c: ember, a: 0.68 },
-      { r: 88, w: 2, dash: [36, 35], dir: -1.3, c: gold, a: 0.85 },
-      { r: 99, w: 5.5, dash: [62, 24], dir: 0.6, c: ember, a: 0.62 },
-      { r: 109, w: 2, dash: [95, 55], dir: -0.85, c: gold, a: 0.82 },
+    // 3D Chaotic Neural Web & Synaptic Branches (References 2 & 3)
+    const rotY = -tSec * 0.56 * Math.max(0.65, anim.speed * 0.65);
+    const rotX = -0.22 + Math.cos(tSec * 0.48) * 0.24;
+    const webR = 72 + waveBoost * 7;
+    const proj = ORB_NODES.map((nd) => projectSphere(nd, rotY, rotX, webR, cx, oy));
+
+    ctx.lineWidth = 0.85;
+    for (let e = 0; e < ORB_EDGES.length; e++) {
+      const [i, j, phase] = ORB_EDGES[e];
+      const p1 = proj[i];
+      const p2 = proj[j];
+      const depthA = Math.min(p1.depth, p2.depth);
+      if (depthA < 0.15) continue;
+      const flicker = 0.55 + 0.45 * Math.sin(tSec * 5.2 + phase * 18.0);
+      ctx.strokeStyle = rgba(e % 3 === 0 ? gold[0] : ember[0], e % 3 === 0 ? gold[1] : ember[1], e % 3 === 0 ? gold[2] : ember[2], (0.18 + depthA * 0.44) * flicker);
+      ctx.beginPath();
+      ctx.moveTo(p1.sx, p1.sy);
+      // Slight organic lightning kink midpoint (neural storm aesthetic)
+      const mx = (p1.sx + p2.sx) * 0.5 + Math.sin(tSec * 7 + phase * 9) * 3.5;
+      const my = (p1.sy + p2.sy) * 0.5 + Math.cos(tSec * 6 + phase * 11) * 3.5;
+      ctx.lineTo(mx, my);
+      ctx.lineTo(p2.sx, p2.sy);
+      ctx.stroke();
+    }
+
+    // Structural Tension Laser Struts & Radial Plasma Filaments (Reference 4!)
+    ctx.save();
+    ctx.translate(cx, oy);
+    ctx.rotate(tSec * 0.16);
+    for (let s = 0; s < 8; s++) {
+      const a = (s / 8) * Math.PI * 2 + Math.sin(s * 1.9) * 0.18;
+      const len = 84 + (s % 2) * 16 + waveBoost * 8;
+      ctx.strokeStyle = rgba(gold[0], gold[1], gold[2], 0.46 + waveBoost * 0.34);
+      ctx.lineWidth = s % 2 === 0 ? 1.5 : 0.85;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * 16, Math.sin(a) * 16);
+      ctx.lineTo(Math.cos(a) * len, Math.sin(a) * len);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Jagged multi-ring counter-rotating Ember Armor & Storm Corona
+    const armorRings = [
+      { r: 34, w: 2.2, dash: [18, 12, 6, 10], dir: 1.4, c: gold, a: 0.72 },
+      { r: 48, w: 3.4, dash: [28, 22, 10, 18], dir: -1.1, c: ember, a: 0.68 },
+      { r: 66, w: 2.0, dash: [42, 24], dir: 0.85, c: gold, a: 0.62 },
+      { r: 82, w: 4.2, dash: [44, 30, 12, 20], dir: -0.75, c: ember, a: 0.58 },
+      { r: 94, w: 1.6, dash: [64, 36], dir: 0.55, c: gold, a: 0.54 },
     ];
-    for (const rg of rings) {
+    for (const rg of armorRings) {
       ctx.save();
-      ctx.translate(cx, cy - 6);
-      ctx.rotate(tSec * rg.dir * Math.max(0.55, anim.speed * 0.65));
+      ctx.translate(cx, oy);
+      ctx.rotate(tSec * rg.dir * Math.max(0.6, anim.speed * 0.6));
       ctx.strokeStyle = rgba(rg.c[0], rg.c[1], rg.c[2], rg.a);
       ctx.lineWidth = rg.w;
       ctx.setLineDash(rg.dash);
@@ -388,54 +566,50 @@
       ctx.restore();
     }
 
-    // Orbiting jagged Ember shards
-    ctx.save();
-    ctx.translate(cx, cy - 6);
-    ctx.rotate(-tSec * 0.38 * Math.max(0.6, anim.speed * 0.5));
-    ctx.fillStyle = "rgba(255, 208, 138, 0.72)";
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * Math.PI * 2 + Math.sin(i * 2.1) * 0.14;
-      const rr = 62 + ((i * 19) % 44);
-      const sx = Math.cos(a) * rr;
-      const sy = Math.sin(a) * rr;
+    // Dual Tilted 3D Gyros with Molten Tracer Beads (Reference 1 right!)
+    drawTiltedGyroRing(cx, oy, 110, 30, -0.44, tSec * 1.4, ember, gold, 1.4, 3);
+    drawTiltedGyroRing(cx, oy, 102, 25, 0.52, -tSec * 1.1, gold, [255, 245, 220], 1.1, 2);
+
+    // Swirling Molten Sparks / Micro-Shards
+    for (let k = 0; k < SPARK_SEEDS.length; k++) {
+      const sd = SPARK_SEEDS[k];
+      const a = sd.ph + tSec * sd.spd * sd.dir;
+      const rr = (44 + sd.rad * 64) * (1 + waveBoost * 0.12);
+      const sx = cx + Math.cos(a) * rr;
+      const sy = oy + Math.sin(a) * rr;
+      ctx.fillStyle = rgba(k % 3 === 0 ? 255 : gold[0], k % 3 === 0 ? 245 : gold[1], 190, 0.68);
       ctx.beginPath();
-      ctx.moveTo(sx, sy);
-      ctx.lineTo(sx + Math.cos(a + 0.3) * 10, sy + Math.sin(a + 0.3) * 10);
-      ctx.lineTo(sx + Math.cos(a - 0.5) * 6, sy + Math.sin(a - 0.5) * 6);
-      ctx.closePath();
+      ctx.arc(sx, sy, sd.sz * 0.85, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.restore();
 
-    // Diagonal fracture plasma beams
-    ctx.save();
-    ctx.translate(cx, cy - 6);
-    ctx.strokeStyle = rgba(gold[0], gold[1], gold[2], 0.55 + waveBoost * 0.35);
-    ctx.lineWidth = 1.8;
+    // Hollowed Molten Ultron Eye-Nucleus (Reference 4!)
+    const eyeR = 15 + pulse * 3 + waveBoost * 5;
+    const coreGlow = ctx.createRadialGradient(cx, oy, 2, cx, oy, eyeR * 2.1);
+    coreGlow.addColorStop(0, "rgba(255, 250, 232, 0.92)");
+    coreGlow.addColorStop(0.38, rgba(gold[0], gold[1], gold[2], 0.72));
+    coreGlow.addColorStop(0.72, rgba(ember[0], ember[1], ember[2], 0.25));
+    coreGlow.addColorStop(1, rgba(ember[0], ember[1], ember[2], 0));
+    ctx.fillStyle = coreGlow;
     ctx.beginPath();
-    ctx.moveTo(-112, 26);
-    ctx.lineTo(112, -26);
-    ctx.moveTo(-112, -12);
-    ctx.lineTo(112, 12);
-    ctx.stroke();
-    ctx.restore();
-
-    // Superheated Ember plasma core
-    const coreRadius = 30 + pulse * profile.pulseDepth * 8 + waveBoost * 6;
-    ctx.save();
-    ctx.shadowBlur = 22 + waveBoost * 16;
-    ctx.shadowColor = rgba(ember[0], ember[1], ember[2], 0.96);
-    const coreGrad = ctx.createRadialGradient(cx, cy - 6, 3, cx, cy - 6, coreRadius);
-    coreGrad.addColorStop(0, "rgba(255, 255, 255, 0.98)");
-    coreGrad.addColorStop(0.35, "rgba(255, 208, 138, 0.84)");
-    coreGrad.addColorStop(1, "rgba(255, 122, 31, 0.08)");
-    ctx.fillStyle = coreGrad;
-    ctx.beginPath();
-    ctx.arc(cx, cy - 6, coreRadius, 0, Math.PI * 2);
+    ctx.arc(cx, oy, eyeR * 2.1, 0, Math.PI * 2);
     ctx.fill();
-    ctx.restore();
 
-    drawSonarPlatform(cx, 232, ember, pulse);
+    // Crisply sculpted double eye rings around glowing iris pupil
+    ctx.strokeStyle = rgba(255, 245, 210, 0.95);
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(cx, oy, eyeR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = rgba(ember[0], ember[1], ember[2], 0.88);
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(cx, oy, eyeR * 0.58, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.restore();
+    drawSonarPlatform(cx, 224, ember, pulse);
   }
 
   function drawReactor(now) {
@@ -539,17 +713,25 @@
     }
     ctx.restore();
 
-    // Ring 2: Counter-rotating technical dashed ring
+    // Ring 2: Counter-rotating technical dashed ring + 2 orbital satellites
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(anim.angleMid);
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 4.2;
     ctx.setLineDash([12, 8, 4, 8]);
-    ctx.strokeStyle = rgba(anim.r, anim.g, anim.b, 0.55 + pulse * 0.25);
+    ctx.strokeStyle = rgba(anim.r, anim.g, anim.b, 0.58 + pulse * 0.25);
     ctx.beginPath();
     ctx.arc(0, 0, 81, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(81, 0, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = rgba(anim.r, anim.g, anim.b, 0.95);
+    ctx.beginPath();
+    ctx.arc(-81, 0, 2.2, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
 
     // Ring 3: Inner arc-reactor turbine coils
@@ -568,22 +750,23 @@
     }
     ctx.restore();
 
-    // Ring 4: Luminous glowing core (Main.dc.html / Compact.dc.html inspired)
+    // Ring 4: Luminous glowing additive core
     const coreRadius = 42 + pulse * profile.pulseDepth * 7 + waveBoost * 5;
     ctx.save();
-    ctx.shadowBlur = 20 + waveBoost * 16;
+    ctx.globalCompositeOperation = "lighter";
+    ctx.shadowBlur = 22 + waveBoost * 16;
     ctx.shadowColor = rgba(anim.r, anim.g, anim.b, 0.95);
     ctx.lineWidth = 2.4;
     ctx.strokeStyle = rgba(anim.r, anim.g, anim.b, 0.95);
     const coreGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, coreRadius);
     if (currentState === "THINKING") {
-      coreGrad.addColorStop(0, "rgba(255, 245, 220, 0.92)");
-      coreGrad.addColorStop(0.45, "rgba(255, 195, 77, 0.55)");
+      coreGrad.addColorStop(0, "rgba(255, 245, 220, 0.95)");
+      coreGrad.addColorStop(0.45, "rgba(255, 195, 77, 0.60)");
       coreGrad.addColorStop(1, "rgba(255, 174, 0, 0.08)");
     } else {
-      coreGrad.addColorStop(0, "rgba(255, 255, 255, 0.92)");
-      coreGrad.addColorStop(0.42, "rgba(185, 243, 255, 0.65)");
-      coreGrad.addColorStop(1, "rgba(111, 227, 255, 0.06)");
+      coreGrad.addColorStop(0, "rgba(255, 255, 255, 0.96)");
+      coreGrad.addColorStop(0.42, "rgba(185, 243, 255, 0.68)");
+      coreGrad.addColorStop(1, "rgba(111, 227, 255, 0.08)");
     }
     ctx.fillStyle = coreGrad;
     ctx.beginPath();

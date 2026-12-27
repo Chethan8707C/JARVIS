@@ -1668,22 +1668,22 @@ body[data-theme="ultron"] .card-last-action {
 
 body[data-theme="jarvis"] .reactor-stage,
 body[data-theme="ultron"] .reactor-stage {
-  width: 210px;
-  height: 210px;
+  width: 224px;
+  height: 224px;
 }
 
 body[data-theme="jarvis"] #arc-reactor-canvas,
 body[data-theme="ultron"] #arc-reactor-canvas {
-  width: 210px;
-  height: 210px;
+  width: 224px;
+  height: 224px;
 }
 
 body[data-theme="jarvis"].mini-mode .reactor-stage,
 body[data-theme="ultron"].mini-mode .reactor-stage,
 body[data-theme="jarvis"].mini-mode #arc-reactor-canvas,
 body[data-theme="ultron"].mini-mode #arc-reactor-canvas {
-  width: 180px;
-  height: 180px;
+  width: 184px;
+  height: 184px;
 }
 
 body[data-theme="jarvis"] .hero-state-title,
@@ -1774,10 +1774,43 @@ body[data-theme="ultron"] .command-input {
   border-color: var(--border-input);
 }
 
+body[data-theme="jarvis"] .reactor-hitbox,
+body[data-theme="ultron"] .reactor-hitbox {
+  width: 200px;
+  height: 200px;
+}
+
+body[data-theme="jarvis"].mini-mode .reactor-hitbox,
+body[data-theme="ultron"].mini-mode .reactor-hitbox {
+  width: 170px;
+  height: 170px;
+}
+
+body[data-theme="jarvis"] .core-readout,
+body[data-theme="ultron"] .core-readout {
+  position: absolute;
+  bottom: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 body[data-theme="jarvis"] .core-readout {
-  color: #02141e;
+  background: rgba(3, 18, 30, 0.78);
+  border: 1px solid rgba(53, 184, 255, 0.48);
+  color: #bff0ff;
+  text-shadow: 0 0 8px rgba(53, 184, 255, 0.65);
 }
 
 body[data-theme="ultron"] .core-readout {
-  color: #240900;
+  background: rgba(24, 8, 2, 0.80);
+  border: 1px solid rgba(255, 122, 31, 0.52);
+  color: #ffd08a;
+  text-shadow: 0 0 8px rgba(255, 122, 31, 0.65);
 }
