@@ -25,6 +25,7 @@ from history_store import (
 from tools import get_telemetry_snapshot
 
 VALID_STATES = ("STANDBY", "LISTENING", "THINKING", "SPEAKING")
+VALID_UI_THEMES = ("default", "jarvis", "ultron")
 
 
 class _DWM_MARGINS(ctypes.Structure):
@@ -131,6 +132,10 @@ class HudBridgeApi:
     def select_persona(self, persona_id: str) -> dict[str, Any]:
         """Switch conversational persona from the HUD."""
         return self._hud._handle_select_persona(persona_id)
+
+    def select_ui_theme(self, theme_id: str) -> dict[str, Any]:
+        """Switch visual HUD layout/theme ('default', 'jarvis', or 'ultron')."""
+        return self._hud._handle_select_ui_theme(theme_id)
 
     def toggle_keep_awake(self) -> dict[str, Any]:
         """Toggle Stay-Awake mode from the HUD Settings drawer."""
@@ -412,6 +417,8 @@ class JarvisHUD:
         on_set_routing_mode: Callable[[str], dict[str, Any]] | None = None,
         on_get_ai_stats: Callable[[], dict[str, Any]] | None = None,
         on_submit_feedback: Callable[[str, int], bool] | None = None,
+        ui_theme: str = "default",
+        on_select_ui_theme: Callable[[str], str] | None = None,
         icon_path: str | Path | None = None,
         start_hidden: bool = False,
     ) -> None:
@@ -456,6 +463,7 @@ class JarvisHUD:
         self._on_set_routing_mode = on_set_routing_mode
         self._on_get_ai_stats = on_get_ai_stats
         self._on_submit_feedback = on_submit_feedback
+        self._on_select_ui_theme = on_select_ui_theme
         self._on_hide_to_tray = on_hide_to_tray
 
         self._lock = threading.Lock()
@@ -519,6 +527,8 @@ class JarvisHUD:
             "model_size": "base.en",
             "device": "cpu",
         }
+        norm_theme = str(ui_theme or "default").strip().lower()
+        self._ui_theme: str = norm_theme if norm_theme in VALID_UI_THEMES else "default"
         self._auto_memory = bool(auto_memory)
         self._ai_stats: dict[str, Any] = dict(ai_stats) if ai_stats else {
             "routing_mode": "auto",
@@ -578,6 +588,7 @@ class JarvisHUD:
                 "stt_status": dict(self._stt_status),
                 "auto_memory": self._auto_memory,
                 "ai_stats": dict(self._ai_stats),
+                "ui_theme": self._ui_theme,
                 "mini_mode": self._mini_mode,
                 "health_alerts": self._ordered_health_alerts_locked(),
                 "telemetry": get_telemetry_snapshot(),
@@ -1156,6 +1167,35 @@ class JarvisHUD:
             self._active_persona = persona_id
         self._eval_js(
             f"window.jarvisHUD && window.jarvisHUD.setPersona({json.dumps(persona_id)});"
+        )
+
+    def _handle_select_ui_theme(self, theme_id: str) -> dict[str, Any]:
+        norm = str(theme_id or "default").strip().lower()
+        if norm not in VALID_UI_THEMES:
+            norm = "default"
+        if self._on_select_ui_theme is not None:
+            try:
+                norm = str(self._on_select_ui_theme(norm) or norm).strip().lower()
+                if norm not in VALID_UI_THEMES:
+                    norm = "default"
+            except Exception:  # noqa: BLE001
+                pass
+        with self._lock:
+            self._ui_theme = norm
+        self._eval_js(
+            f"window.jarvisHUD && window.jarvisHUD.setUiTheme({json.dumps(norm)});"
+        )
+        return {"ok": True, "ui_theme": norm}
+
+    def set_ui_theme(self, theme_id: str) -> None:
+        """Sync active HUD visual theme ('default', 'jarvis', or 'ultron')."""
+        norm = str(theme_id or "default").strip().lower()
+        if norm not in VALID_UI_THEMES:
+            norm = "default"
+        with self._lock:
+            self._ui_theme = norm
+        self._eval_js(
+            f"window.jarvisHUD && window.jarvisHUD.setUiTheme({json.dumps(norm)});"
         )
 
     def _eval_js(self, script: str) -> None:

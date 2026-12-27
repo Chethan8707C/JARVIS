@@ -150,6 +150,10 @@
   const activityLanText = document.getElementById("activity-lan-text");
   const navItemBtns = document.querySelectorAll(".nav-item[data-nav]");
   const centerViewEls = document.querySelectorAll(".center-view");
+  const uiThemeSelect = document.getElementById("ui-theme-select");
+  const themeHeroBanner = document.getElementById("theme-hero-banner");
+  const lastActionTextEl = document.getElementById("last-action-text");
+  const themeChipBtns = document.querySelectorAll(".theme-chip-btn[data-theme]");
   const hotkeysToggleBtn = document.getElementById("btn-hotkeys-toggle");
   const hotkeyPttInput = document.getElementById("hotkey-ptt-input");
   const hotkeyMuteInput = document.getElementById("hotkey-mute-input");
@@ -178,6 +182,7 @@
   const closeBtn = document.getElementById("btn-close");
 
   let currentState = "STANDBY";
+  let currentUiTheme = "default";
   let targetAudioLevel = 0;
   let smoothAudioLevel = 0;
   const renderedMessageIds = new Set();
@@ -219,7 +224,8 @@
 
   function setupCanvasDPI() {
     const dpr = window.devicePixelRatio || 1;
-    const size = document.body.classList.contains("mini-mode") ? 180 : 172;
+    const isMini = document.body.classList.contains("mini-mode");
+    const size = isMini ? 180 : (currentUiTheme === "jarvis" || currentUiTheme === "ultron") ? 210 : 172;
     canvas.width = size * dpr;
     canvas.height = size * dpr;
     const scale = size / 256;
@@ -232,6 +238,204 @@
 
   function rgba(r, g, b, alpha) {
     return `rgba(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}, ${alpha})`;
+  }
+
+  function drawSonarPlatform(cx, baseY, colorRgb, pulse) {
+    const scales = [
+      { rx: 38, ry: 5, a: 0.85 },
+      { rx: 76, ry: 9, a: 0.52 },
+      { rx: 112, ry: 14, a: 0.28 + pulse * 0.12 },
+    ];
+    for (let i = 0; i < scales.length; i++) {
+      const s = scales[i];
+      ctx.save();
+      ctx.strokeStyle = rgba(colorRgb[0], colorRgb[1], colorRgb[2], s.a);
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(cx, baseY + i * 5, s.rx, s.ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function drawJarvisOrb(cx, cy, tSec, pulse, waveBoost, profile) {
+    const holo = currentState === "THINKING" ? [255, 154, 60] : [53, 184, 255];
+    const bright = currentState === "THINKING" ? [255, 224, 178] : [191, 240, 255];
+
+    const haloRadius = 112 + pulse * 6 + waveBoost * 12;
+    const halo = ctx.createRadialGradient(cx, cy, 12, cx, cy, haloRadius);
+    halo.addColorStop(0, rgba(bright[0], bright[1], bright[2], 0.26 + waveBoost * 0.22));
+    halo.addColorStop(0.5, rgba(holo[0], holo[1], holo[2], 0.10));
+    halo.addColorStop(1, rgba(holo[0], holo[1], holo[2], 0));
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(cx, cy, haloRadius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Wireframe globe ellipses (Hud.dc.html)
+    const pairs = [
+      [76, 75, 0.45],
+      [72, 75, 0.35],
+      [60, 75, 0.45],
+      [44, 75, 0.35],
+      [23, 75, 0.45],
+    ];
+    ctx.save();
+    ctx.translate(cx, cy - 6);
+    ctx.rotate(anim.angleOuter * 0.22);
+    for (const [a, b, al] of pairs) {
+      ctx.strokeStyle = rgba(holo[0], holo[1], holo[2], al + waveBoost * 0.2);
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, a, b, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(0, 0, b, a, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Outer segmented holographic rings
+    ctx.save();
+    ctx.translate(cx, cy - 6);
+    ctx.rotate(anim.angleOuter * 0.55);
+    ctx.strokeStyle = rgba(holo[0], holo[1], holo[2], 0.72);
+    ctx.lineWidth = 5;
+    ctx.setLineDash([2, 6]);
+    ctx.beginPath();
+    ctx.arc(0, 0, 88, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.translate(cx, cy - 6);
+    ctx.rotate(anim.angleMid * 0.8);
+    ctx.shadowBlur = 14;
+    ctx.shadowColor = rgba(bright[0], bright[1], bright[2], 0.9);
+    ctx.strokeStyle = rgba(bright[0], bright[1], bright[2], 0.95);
+    ctx.lineWidth = 5;
+    ctx.setLineDash([55, 110]);
+    ctx.beginPath();
+    ctx.arc(0, 0, 102, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    ctx.save();
+    ctx.translate(cx, cy - 6);
+    ctx.rotate(anim.angleInner * 0.5);
+    ctx.strokeStyle = rgba(holo[0], holo[1], holo[2], 0.65);
+    ctx.lineWidth = 2;
+    ctx.setLineDash([120, 32]);
+    ctx.beginPath();
+    ctx.arc(0, 0, 111, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // Glowing ice-blue core
+    const coreRadius = 29 + pulse * profile.pulseDepth * 7 + waveBoost * 6;
+    ctx.save();
+    ctx.shadowBlur = 20 + waveBoost * 16;
+    ctx.shadowColor = rgba(bright[0], bright[1], bright[2], 0.95);
+    const coreGrad = ctx.createRadialGradient(cx, cy - 6, 3, cx, cy - 6, coreRadius);
+    coreGrad.addColorStop(0, "rgba(255, 255, 255, 0.96)");
+    coreGrad.addColorStop(0.35, rgba(bright[0], bright[1], bright[2], 0.78));
+    coreGrad.addColorStop(1, rgba(holo[0], holo[1], holo[2], 0.08));
+    ctx.fillStyle = coreGrad;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 6, coreRadius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    drawSonarPlatform(cx, 232, holo, pulse);
+  }
+
+  function drawUltronOrb(cx, cy, tSec, pulse, waveBoost, profile) {
+    const ember = [255, 122, 31];
+    const gold = [255, 208, 138];
+
+    const haloRadius = 114 + pulse * 6 + waveBoost * 14;
+    const halo = ctx.createRadialGradient(cx, cy - 6, 12, cx, cy - 6, haloRadius);
+    halo.addColorStop(0, rgba(gold[0], gold[1], gold[2], 0.28 + waveBoost * 0.24));
+    halo.addColorStop(0.45, rgba(ember[0], ember[1], ember[2], 0.14));
+    halo.addColorStop(1, rgba(ember[0], ember[1], ember[2], 0));
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 6, haloRadius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Multi-ring Ember chaos core rings (Ember.dc.html)
+    const rings = [
+      { r: 44, w: 4.5, dash: [38, 36], dir: 1.2, c: gold, a: 0.58 },
+      { r: 59, w: 2, dash: [48, 32], dir: -0.9, c: ember, a: 0.75 },
+      { r: 74, w: 5.5, dash: [56, 40], dir: 0.75, c: ember, a: 0.68 },
+      { r: 88, w: 2, dash: [36, 35], dir: -1.3, c: gold, a: 0.85 },
+      { r: 99, w: 5.5, dash: [62, 24], dir: 0.6, c: ember, a: 0.62 },
+      { r: 109, w: 2, dash: [95, 55], dir: -0.85, c: gold, a: 0.82 },
+    ];
+    for (const rg of rings) {
+      ctx.save();
+      ctx.translate(cx, cy - 6);
+      ctx.rotate(tSec * rg.dir * Math.max(0.55, anim.speed * 0.65));
+      ctx.strokeStyle = rgba(rg.c[0], rg.c[1], rg.c[2], rg.a);
+      ctx.lineWidth = rg.w;
+      ctx.setLineDash(rg.dash);
+      ctx.beginPath();
+      ctx.arc(0, 0, rg.r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // Orbiting jagged Ember shards
+    ctx.save();
+    ctx.translate(cx, cy - 6);
+    ctx.rotate(-tSec * 0.38 * Math.max(0.6, anim.speed * 0.5));
+    ctx.fillStyle = "rgba(255, 208, 138, 0.72)";
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2 + Math.sin(i * 2.1) * 0.14;
+      const rr = 62 + ((i * 19) % 44);
+      const sx = Math.cos(a) * rr;
+      const sy = Math.sin(a) * rr;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx + Math.cos(a + 0.3) * 10, sy + Math.sin(a + 0.3) * 10);
+      ctx.lineTo(sx + Math.cos(a - 0.5) * 6, sy + Math.sin(a - 0.5) * 6);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Diagonal fracture plasma beams
+    ctx.save();
+    ctx.translate(cx, cy - 6);
+    ctx.strokeStyle = rgba(gold[0], gold[1], gold[2], 0.55 + waveBoost * 0.35);
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-112, 26);
+    ctx.lineTo(112, -26);
+    ctx.moveTo(-112, -12);
+    ctx.lineTo(112, 12);
+    ctx.stroke();
+    ctx.restore();
+
+    // Superheated Ember plasma core
+    const coreRadius = 30 + pulse * profile.pulseDepth * 8 + waveBoost * 6;
+    ctx.save();
+    ctx.shadowBlur = 22 + waveBoost * 16;
+    ctx.shadowColor = rgba(ember[0], ember[1], ember[2], 0.96);
+    const coreGrad = ctx.createRadialGradient(cx, cy - 6, 3, cx, cy - 6, coreRadius);
+    coreGrad.addColorStop(0, "rgba(255, 255, 255, 0.98)");
+    coreGrad.addColorStop(0.35, "rgba(255, 208, 138, 0.84)");
+    coreGrad.addColorStop(1, "rgba(255, 122, 31, 0.08)");
+    ctx.fillStyle = coreGrad;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 6, coreRadius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    drawSonarPlatform(cx, 232, ember, pulse);
   }
 
   function drawReactor(now) {
@@ -262,7 +466,18 @@
 
     ctx.clearRect(0, 0, w, h);
 
-    // Ambient radial halo
+    if (currentUiTheme === "jarvis") {
+      drawJarvisOrb(cx, cy, tSec, pulse, waveBoost, profile);
+      requestAnimationFrame(drawReactor);
+      return;
+    }
+    if (currentUiTheme === "ultron") {
+      drawUltronOrb(cx, cy, tSec, pulse, waveBoost, profile);
+      requestAnimationFrame(drawReactor);
+      return;
+    }
+
+    // Default Glass Core Ambient radial halo
     const haloRadius = 114 + pulse * 6 + waveBoost * 12;
     const halo = ctx.createRadialGradient(cx, cy, 18, cx, cy, haloRadius);
     halo.addColorStop(0, rgba(anim.r, anim.g, anim.b, 0.24 + waveBoost * 0.22));
@@ -697,6 +912,12 @@
     if (normalizedSender === "JARVIS" || normalizedSender === "SYSTEM") {
       updateMiniStripText(normalizedSender, text);
     }
+    if (lastActionTextEl && (normalizedSender === "USER" || normalizedSender === "JARVIS")) {
+      const compactTxt = String(text || "").replace(/```[\s\S]*?```/g, " [code] ").replace(/\s+/g, " ").trim();
+      if (compactTxt) {
+        lastActionTextEl.textContent = compactTxt.length > 26 ? `${compactTxt.slice(0, 26)}...` : compactTxt;
+      }
+    }
   }
 
   function clearMessages() {
@@ -808,6 +1029,7 @@
     setSttStatus,
     setAutoMemory,
     setAiStats,
+    setUiTheme,
     setMiniMode,
   };
 
@@ -2117,6 +2339,40 @@
     btn.addEventListener("click", () => setDrawerOpen(true));
   });
 
+  function setUiTheme(themeId) {
+    const raw = String(themeId || "default").trim().toLowerCase();
+    const norm = raw === "jarvis" || raw === "ultron" ? raw : "default";
+    currentUiTheme = norm;
+    document.body.dataset.theme = norm;
+    if (uiThemeSelect) {
+      uiThemeSelect.value = norm;
+    }
+    if (themeHeroBanner) {
+      themeHeroBanner.textContent = norm === "ultron" ? "ULTRON" : "JARVIS";
+    }
+    themeChipBtns.forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.theme === norm);
+    });
+    setupCanvasDPI();
+    refreshConnectionPills();
+  }
+
+  async function selectUiTheme(themeId) {
+    const raw = String(themeId || "default").trim().toLowerCase();
+    setUiTheme(raw);
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.select_ui_theme) {
+      const res = await window.pywebview.api.select_ui_theme(raw);
+      if (res && res.ui_theme) setUiTheme(res.ui_theme);
+    }
+  }
+
+  if (uiThemeSelect) {
+    uiThemeSelect.addEventListener("change", () => selectUiTheme(uiThemeSelect.value));
+  }
+  themeChipBtns.forEach((btn) => {
+    btn.addEventListener("click", () => selectUiTheme(btn.dataset.theme || "default"));
+  });
+
   function setMiniMode(enabled) {
     const isMini = Boolean(enabled);
     document.body.classList.toggle("mini-mode", isMini);
@@ -2200,6 +2456,7 @@
       setSttStatus(snap.stt_status);
       setAutoMemory(snap.auto_memory !== false);
       setAiStats(snap.ai_stats);
+      setUiTheme(snap.ui_theme || "default");
       setMiniMode(snap.mini_mode);
       updateTelemetry(snap.telemetry);
       if (Array.isArray(snap.messages)) {

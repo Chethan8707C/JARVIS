@@ -127,8 +127,64 @@ body {
   font-weight: 600;
 }
 
-.nav-status-pill {
+.ui-theme-switcher {
   margin-top: auto;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.theme-chip-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  border-radius: 8px;
+  padding: 6px 4px;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.theme-chip-btn:hover {
+  color: var(--text-main);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.theme-chip-btn.active {
+  background: rgba(111, 227, 255, 0.16);
+  border-color: rgba(111, 227, 255, 0.45);
+  color: #ffffff;
+}
+
+.theme-hero-banner {
+  display: none;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 10px;
+  text-transform: uppercase;
+  color: var(--cyan);
+}
+
+.card-last-action {
+  display: none;
+}
+
+.last-action-text {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nav-status-pill {
   padding: 6px 14px 0;
   color: var(--cyan);
   font-size: 13px;
@@ -1051,7 +1107,7 @@ body {
 
 .progress-fill {
   height: 100%;
-  background: linear-gradient(90deg, #4dbdff, var(--cyan));
+  background: linear-gradient(90deg, var(--cyan), var(--cyan-bright));
   border-radius: 999px;
   transition: width 0.4s ease;
 }
@@ -1477,4 +1533,251 @@ body.mini-mode .send-btn {
   min-height: 44px;
   padding: 0 14px;
   font-size: 14px;
+}
+
+/* ==========================================================================
+   Theme 2: JARVIS (Blue Hologram HUD — Blue_HUD-html / Hud.dc.html)
+   & Theme 3: ULTRON (Ember Core HUD — Ember_HUD-html / Ember.dc.html)
+   Shared Monospace Holographic Structure + True Transparent Glass Tint
+   ========================================================================== */
+body[data-theme="jarvis"],
+body[data-theme="ultron"] {
+  font-family: "Consolas", "Cascadia Mono", "Segoe UI Mono", monospace;
+}
+
+body[data-theme="jarvis"] {
+  --cyan: #35b8ff;
+  --cyan-bright: #bff0ff;
+  --cyan-soft: rgba(53, 184, 255, 0.28);
+  --cyan-faint: rgba(53, 184, 255, 0.10);
+  --amber: #ff9a3c;
+  --text-main: #f0ffff;
+  --text-muted: #9ddaff;
+  --border-subtle: rgba(53, 184, 255, 0.30);
+  --border-input: rgba(53, 184, 255, 0.52);
+  --bg-card: rgba(4, 20, 28, 0.54);
+  --bg-bubble-user: rgba(11, 58, 102, 0.68);
+  --bg-bubble-jarvis: rgba(4, 20, 28, 0.62);
+  --bg-drawer: rgba(4, 18, 28, 0.92);
+}
+
+body[data-theme="ultron"] {
+  --cyan: #ff7a1f;
+  --cyan-bright: #ffd08a;
+  --cyan-soft: rgba(255, 122, 31, 0.28);
+  --cyan-faint: rgba(255, 122, 31, 0.10);
+  --amber: #ffd08a;
+  --text-main: #fff5eb;
+  --text-muted: #ffbb80;
+  --border-subtle: rgba(255, 122, 31, 0.32);
+  --border-input: rgba(255, 122, 31, 0.56);
+  --bg-card: rgba(30, 10, 2, 0.58);
+  --bg-bubble-user: rgba(90, 33, 6, 0.72);
+  --bg-bubble-jarvis: rgba(26, 9, 2, 0.64);
+  --bg-drawer: rgba(20, 8, 3, 0.93);
+}
+
+body[data-theme="jarvis"] .hud-shell {
+  background: radial-gradient(circle at 50% 44%, rgba(11, 58, 102, 0.72), rgba(5, 24, 32, 0.74) 48%, rgba(1, 6, 9, 0.82));
+  border-color: rgba(53, 184, 255, 0.44);
+  box-shadow: inset 0 0 38px rgba(53, 184, 255, 0.16);
+}
+
+body[data-theme="ultron"] .hud-shell {
+  background: radial-gradient(circle at 50% 44%, rgba(90, 33, 6, 0.74), rgba(28, 11, 3, 0.76) 48%, rgba(8, 2, 1, 0.84));
+  border-color: rgba(255, 122, 31, 0.45);
+  box-shadow: inset 0 0 40px rgba(255, 122, 31, 0.18);
+}
+
+body[data-theme="jarvis"] .hud-nav,
+body[data-theme="ultron"] .hud-nav,
+body[data-theme="jarvis"] .hud-right,
+body[data-theme="ultron"] .hud-right {
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+body[data-theme="jarvis"] .nav-brand-title,
+body[data-theme="ultron"] .nav-brand-title {
+  letter-spacing: 5px;
+  text-transform: uppercase;
+  color: var(--cyan);
+}
+
+body[data-theme="jarvis"] .theme-hero-banner,
+body[data-theme="ultron"] .theme-hero-banner {
+  display: inline-block;
+  text-shadow: 0 0 14px var(--cyan-soft);
+}
+
+body[data-theme="jarvis"].mini-mode .theme-hero-banner,
+body[data-theme="ultron"].mini-mode .theme-hero-banner {
+  display: none;
+}
+
+/* Signature 2px bottom-bordered HUD corner callout cards */
+body[data-theme="jarvis"] .hud-right .glass-card,
+body[data-theme="ultron"] .hud-right .glass-card {
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid var(--cyan);
+  border-radius: 0;
+  padding: 6px 2px 10px;
+}
+
+body[data-theme="jarvis"] .hud-right .glass-card:first-child {
+  border-bottom-color: #ff9a3c;
+}
+
+body[data-theme="ultron"] .hud-right .glass-card:first-child {
+  border-bottom-color: #ffd08a;
+}
+
+body[data-theme="jarvis"] .hud-right .glass-card:first-child .card-heading,
+body[data-theme="jarvis"] .hud-right .glass-card:first-child .hero-timer-clock {
+  color: #ff9a3c;
+}
+
+body[data-theme="ultron"] .hud-right .glass-card:first-child .card-heading,
+body[data-theme="ultron"] .hud-right .glass-card:first-child .hero-timer-clock {
+  color: #ffd08a;
+}
+
+body[data-theme="jarvis"] .card-heading,
+body[data-theme="ultron"] .card-heading {
+  font-size: 11px;
+  letter-spacing: 3.5px;
+  text-transform: uppercase;
+  color: var(--cyan);
+}
+
+body[data-theme="jarvis"] .hero-timer-clock,
+body[data-theme="ultron"] .hero-timer-clock,
+body[data-theme="jarvis"] .pc-summary-line,
+body[data-theme="ultron"] .pc-summary-line,
+body[data-theme="jarvis"] .last-action-text,
+body[data-theme="ultron"] .last-action-text {
+  font-size: 24px;
+  font-weight: 400;
+}
+
+body[data-theme="jarvis"] .card-last-action,
+body[data-theme="ultron"] .card-last-action {
+  display: flex;
+}
+
+body[data-theme="jarvis"] .reactor-stage,
+body[data-theme="ultron"] .reactor-stage {
+  width: 210px;
+  height: 210px;
+}
+
+body[data-theme="jarvis"] #arc-reactor-canvas,
+body[data-theme="ultron"] #arc-reactor-canvas {
+  width: 210px;
+  height: 210px;
+}
+
+body[data-theme="jarvis"].mini-mode .reactor-stage,
+body[data-theme="ultron"].mini-mode .reactor-stage,
+body[data-theme="jarvis"].mini-mode #arc-reactor-canvas,
+body[data-theme="ultron"].mini-mode #arc-reactor-canvas {
+  width: 180px;
+  height: 180px;
+}
+
+body[data-theme="jarvis"] .hero-state-title,
+body[data-theme="ultron"] .hero-state-title {
+  font-size: 18px;
+  letter-spacing: 4px;
+  text-transform: uppercase;
+  color: var(--cyan-bright);
+}
+
+/* Signature neon-glow pill buttons & composer */
+body[data-theme="jarvis"] .hud-main,
+body[data-theme="ultron"] .hud-main {
+  padding: 10px 18px 16px;
+}
+
+body[data-theme="jarvis"] .macro-chips-bar,
+body[data-theme="ultron"] .macro-chips-bar {
+  gap: 5px;
+}
+
+body[data-theme="jarvis"] .macro-chip,
+body[data-theme="jarvis"] .mic-btn {
+  border-color: #35b8ff;
+  border-radius: 24px;
+  background: rgba(4, 20, 28, 0.78);
+  font-size: 10.5px;
+  letter-spacing: 0.35px;
+  padding: 0 9px;
+  min-height: 31px;
+  text-transform: uppercase;
+  box-shadow: 0 0 12px rgba(53, 184, 255, 0.34);
+}
+
+body[data-theme="ultron"] .macro-chip,
+body[data-theme="ultron"] .mic-btn {
+  border-color: #ff7a1f;
+  border-radius: 24px;
+  background: rgba(30, 10, 2, 0.80);
+  font-size: 10.5px;
+  letter-spacing: 0.35px;
+  padding: 0 9px;
+  min-height: 31px;
+  text-transform: uppercase;
+  box-shadow: 0 0 12px rgba(255, 122, 31, 0.36);
+}
+
+body[data-theme="jarvis"] .mic-btn,
+body[data-theme="ultron"] .mic-btn {
+  min-height: 44px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+
+body[data-theme="jarvis"] .mic-btn:not(.mic-muted) {
+  border-color: #ff9a3c;
+  box-shadow: 0 0 16px rgba(255, 154, 60, 0.42);
+}
+
+body[data-theme="ultron"] .mic-btn:not(.mic-muted) {
+  border-color: #ffd08a;
+  box-shadow: 0 0 16px rgba(255, 208, 138, 0.45);
+}
+
+body[data-theme="jarvis"] .send-btn {
+  background: #35b8ff;
+  border-color: #35b8ff;
+  color: #03131d;
+  border-radius: 24px;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  box-shadow: 0 0 16px rgba(53, 184, 255, 0.48);
+}
+
+body[data-theme="ultron"] .send-btn {
+  background: #ff7a1f;
+  border-color: #ffd08a;
+  color: #160600;
+  border-radius: 24px;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  box-shadow: 0 0 16px rgba(255, 122, 31, 0.52);
+}
+
+body[data-theme="jarvis"] .command-input,
+body[data-theme="ultron"] .command-input {
+  border-radius: 24px;
+  border-color: var(--border-input);
+}
+
+body[data-theme="jarvis"] .core-readout {
+  color: #02141e;
+}
+
+body[data-theme="ultron"] .core-readout {
+  color: #240900;
 }

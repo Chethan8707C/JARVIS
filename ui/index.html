@@ -22,6 +22,12 @@
       <button id="nav-activity" class="nav-item" data-nav="activity" type="button">Activity</button>
       <button id="nav-settings" class="nav-item" data-nav="settings" type="button">Settings</button>
 
+      <div id="ui-theme-switcher" class="ui-theme-switcher" role="group" aria-label="HUD Theme">
+        <button id="theme-btn-default" class="theme-chip-btn active" data-theme="default" type="button" title="1st UI: Default Transparent Glass">Default</button>
+        <button id="theme-btn-jarvis" class="theme-chip-btn" data-theme="jarvis" type="button" title="2nd UI: Jarvis Blue Hologram HUD">Jarvis</button>
+        <button id="theme-btn-ultron" class="theme-chip-btn" data-theme="ultron" type="button" title="3rd UI: Ultron Ember Core HUD">Ultron</button>
+      </div>
+
       <div id="nav-connection-pill" class="nav-status-pill">● Ready · Standby</div>
     </nav>
 
@@ -33,6 +39,8 @@
           <h1 class="brand-title">Jarvis</h1>
           <span id="compact-status-pill" class="compact-status-pill">● Offline</span>
         </div>
+
+        <span id="theme-hero-banner" class="theme-hero-banner">JARVIS</span>
 
         <div class="header-right">
           <div id="status-badge" class="status-badge state-standby" aria-live="polite">
@@ -323,6 +331,14 @@
           </div>
         </div>
       </section>
+
+      <!-- Card 4: Last Action (Prominent holographic readout in Jarvis & Ultron HUDs) -->
+      <section class="glass-card card-last-action">
+        <div class="card-head-row">
+          <h2 class="card-heading">Last action</h2>
+        </div>
+        <div id="last-action-text" class="last-action-text">Ready</div>
+      </section>
     </aside>
 
     <!-- Slide-Over Settings Drawer (preserves every control & ID) -->
@@ -336,6 +352,16 @@
       </div>
 
       <div class="drawer-body">
+        <div class="drawer-group">
+          <label for="ui-theme-select" class="mic-device-label">UI INTERFACE STYLE</label>
+          <select id="ui-theme-select" class="mic-select" title="Choose visual HUD style">
+            <option value="default">1. Default (Glass Home &amp; Compact)</option>
+            <option value="jarvis">2. Jarvis (Blue Hologram HUD)</option>
+            <option value="ultron">3. Ultron (Ember Core HUD)</option>
+          </select>
+          <span class="drawer-hint">Switches live between Default, Blue Jarvis HUD, and Ember Ultron HUD (transparent background + Compact mode supported on all 3).</span>
+        </div>
+
         <div class="drawer-group">
           <label for="mic-select" class="mic-device-label">MIC INPUT</label>
           <select id="mic-select" class="mic-select" title="Select active microphone input">

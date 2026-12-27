@@ -112,6 +112,15 @@ def test_mini_overlay_mode_and_bridge_links() -> None:
 
     snap0 = api.get_initial_state()
     assert snap0["mini_mode"] is False
+    assert snap0["ui_theme"] == "default"
+
+    th1 = api.select_ui_theme("jarvis")
+    assert th1["ok"] is True and th1["ui_theme"] == "jarvis"
+    assert api.get_initial_state()["ui_theme"] == "jarvis"
+    th2 = api.select_ui_theme("ultron")
+    assert th2["ok"] is True and th2["ui_theme"] == "ultron"
+    th3 = api.select_ui_theme("unknown-bad")
+    assert th3["ui_theme"] == "default"
 
     res1 = api.toggle_mini_mode()
     assert res1["mini_mode"] is True and h.is_mini_mode is True
@@ -210,13 +219,13 @@ def test_desktop_ui_and_android_alarms_routines_wiring() -> None:
     css = (ROOT / "ui" / "style.css").read_text(encoding="utf-8")
     tray_py = (ROOT / "tray.py").read_text(encoding="utf-8")
 
-    for marker in ("btn-mini-mode", "mini-status-strip", "mini-last-reply", "hero-state-title", "nav-chat", "fonts/fonts.css"):
+    for marker in ("btn-mini-mode", "mini-status-strip", "mini-last-reply", "hero-state-title", "nav-chat", "fonts/fonts.css", "ui-theme-select", "theme-btn-jarvis", "theme-btn-ultron"):
         assert marker in html, marker
-    for marker in ("btn-mini-mode", "mini-status-strip", "mini-last-reply", "hero-state-title"):
+    for marker in ("btn-mini-mode", "mini-status-strip", "mini-last-reply", "hero-state-title", "drawJarvisOrb", "drawUltronOrb", "setUiTheme"):
         assert marker in js, marker
     for marker in ("renderRichMessageBody", "code-copy-btn", "msg-copy-btn", "copyTextWithFeedback", "open_external_url", "setMiniMode"):
         assert marker in js, marker
-    for marker in (".code-block-card", "body.mini-mode", ".msg-copy-btn", "background: transparent !important", ".hud-nav", ".hud-right"):
+    for marker in (".code-block-card", "body.mini-mode", ".msg-copy-btn", "background: transparent !important", ".hud-nav", ".hud-right", 'body[data-theme="jarvis"]', 'body[data-theme="ultron"]'):
         assert marker in css, marker
     assert (ROOT / "ui" / "fonts" / "fonts.css").is_file()
     assert "Compact Mini Overlay" in tray_py

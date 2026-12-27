@@ -606,7 +606,8 @@ class NeuralOpenWakeWordDetector:
             try:
                 self._model.reset()
                 samples = np.frombuffer(pcm_16k[:usable], dtype=np.int16)
-                lead_samples = int(SAMPLE_RATE * 0.16)  # 2x 80ms frame warm-up before onset
+                # Flush OpenWakeWord's random-noise reset feature buffer with clean silence before onset.
+                lead_samples = int(SAMPLE_RATE * 0.80)  # 10x 80ms frames
                 tail_samples = int(SAMPLE_RATE * 0.48)  # 480ms tail flush through CNN
                 padded = np.concatenate([
                     np.zeros(lead_samples, dtype=np.int16),
@@ -623,7 +624,7 @@ class NeuralOpenWakeWordDetector:
                         peak_score = score
                         peak_sample = max(0, (off + hop) - lead_samples)
 
-                if peak_score < 0.35:
+                if peak_score < 0.30:
                     return None, peak_score
 
                 tail_start = min(len(samples), peak_sample) * 2

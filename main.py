@@ -292,6 +292,8 @@ class JarvisApplication:
             on_set_routing_mode=self._set_routing_mode_from_hud,
             on_get_ai_stats=self._build_ai_stats_for_hud,
             on_submit_feedback=self._submit_feedback_from_hud,
+            ui_theme=load_jarvis_pref("ui_theme", "default"),
+            on_select_ui_theme=self._select_ui_theme_from_hud,
             on_toggle_mini_mode=self._on_mini_mode_changed,
             on_hide_to_tray=self._on_hud_hidden_to_tray,
             mic_available=self.voice.has_microphone,
@@ -1132,6 +1134,15 @@ class JarvisApplication:
         sample = f"[happy] Switched persona to {label}, ready whenever you are!"
         threading.Thread(target=self._speak_voice_preview, args=(sample,), daemon=True).start()
         return True, label
+
+    def _select_ui_theme_from_hud(self, theme_id: str) -> str:
+        norm = str(theme_id or "default").strip().lower()
+        if norm not in ("default", "jarvis", "ultron"):
+            norm = "default"
+        save_jarvis_pref("ui_theme", norm)
+        label_map = {"default": "Default Glass", "jarvis": "Jarvis (Blue HUD)", "ultron": "Ultron (Ember HUD)"}
+        self._log_system(f"HUD UI theme switched to {label_map.get(norm, norm)}.")
+        return norm
 
     def _tray_select_persona(self, persona_id: str) -> None:
         self._select_persona_profile(persona_id)
