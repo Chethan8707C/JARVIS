@@ -26,6 +26,7 @@ from memory_store import (
     merge_auto_extracted_memories,
 )
 from ollama_bridge import (
+    CloudHandoffRequested,
     DEFAULT_OFFLINE_MODE,
     DEFAULT_OLLAMA_MODEL,
     DEFAULT_OLLAMA_URL,
@@ -426,12 +427,15 @@ class JarvisBrain:
         self._ollama_model = (
             os.getenv("JARVIS_OLLAMA_MODEL") or load_jarvis_pref("ollama_model", DEFAULT_OLLAMA_MODEL)
         ).strip()
+        raw_think_pref = os.getenv("JARVIS_OLLAMA_THINK") or load_jarvis_pref("ollama_think", "0")
+        self._ollama_thinking: bool = str(raw_think_pref).strip().lower() in ("1", "true", "yes", "on")
         self._ollama_cache: dict[str, Any] = {
             "available": False,
             "url": self._ollama_url,
             "models": [],
             "selected_model": self._ollama_model or "llama3.2",
             "mode": self._offline_mode,
+            "think": self._ollama_thinking,
             "error": "",
         }
         self._active_provider = "gemini"
@@ -525,6 +529,7 @@ class JarvisBrain:
             snap["mode"] = self._offline_mode
             snap["url"] = self._ollama_url
             snap["configured_model"] = self._ollama_model
+            snap["think"] = self._ollama_thinking
             snap["active_provider"] = self._active_provider
             return snap
 
@@ -534,10 +539,12 @@ class JarvisBrain:
             url = self._ollama_url
             pref_model = self._ollama_model
             mode = self._offline_mode
+            think_flag = self._ollama_thinking
         probe = probe_ollama(url, preferred_model=pref_model, timeout=timeout)
         with self._lock:
             probe["mode"] = mode
             probe["configured_model"] = pref_model
+            probe["think"] = think_flag
             probe["active_provider"] = self._active_provider
             self._ollama_cache = probe
             snap = dict(self._ollama_cache)
@@ -554,8 +561,9 @@ class JarvisBrain:
         mode: str | None = None,
         url: str | None = None,
         model: str | None = None,
+        think: bool | None = None,
     ) -> tuple[dict[str, Any], str]:
-        """Persist offline Ollama mode, endpoint URL, and preferred model, then probe server."""
+        """Persist local routing mode, endpoint URL, preferred model, and thinking flag, then probe server."""
         with self._lock:
             if mode is not None:
                 self._offline_mode = normalize_offline_mode(mode)
@@ -566,6 +574,9 @@ class JarvisBrain:
             if model is not None:
                 self._ollama_model = str(model).strip()
                 save_jarvis_pref("ollama_model", self._ollama_model)
+            if think is not None:
+                self._ollama_thinking = bool(think)
+                save_jarvis_pref("ollama_think", "1" if self._ollama_thinking else "0")
         snap = self.refresh_ollama_status(timeout=2.0)
         if snap["mode"] == "off":
             self._emit_health("ollama_fallback", active=False)
@@ -580,8 +591,8 @@ class JarvisBrain:
         return snap, msg
 
     def prefers_ollama_first(self) -> bool:
-        """Return True when brain should route directly to Ollama before Gemini."""
-        return self._offline_mode == "always" or (
+        """Return True when brain tries Ollama before Gemini ('always', 'local_first', or no Gemini)."""
+        return self._offline_mode in ("always", "local_first") or (
             self._offline_mode == "auto" and self._chat is None
         )
 
@@ -1255,6 +1266,56 @@ class JarvisBrain:
                 prompt += f"\n[Other voice recognition hypotheses: {' | '.join(alts[:4])}]"
         return prompt
 
+    def _ollama_reply_needs_handoff(
+        self,
+        prompt_text: str,
+        reply_text: str,
+        tools_used: list[str],
+    ) -> str | None:
+        """Detect when a local Ollama answer indicates missing live info or capability."""
+        body = re.sub(r"^\[[a-z_]+\]\s*", "", (reply_text or "").strip(), flags=re.IGNORECASE).strip()
+        low = body.lower()
+        if not body or (low == "done! anything else you want?" and not tools_used and len(prompt_text.split()) >= 4):
+            return "Local model returned an empty placeholder."
+        inability_markers = (
+            "don't have access to real-time",
+            "do not have access to real-time",
+            "don't have real-time",
+            "cannot browse the internet",
+            "can't browse the internet",
+            "no internet access",
+            "cannot search the web",
+            "can't search the web",
+            "knowledge cutoff",
+            "cutoff date",
+            "cannot see your screen",
+            "can't see your screen",
+            "don't have vision",
+            "unable to access live",
+            "cannot access live",
+            "don't have access to live",
+            "cannot access external",
+            "as an ai language model",
+            "as a local ai",
+            "beyond my local capabilities",
+            "recommend asking gemini",
+        )
+        for phrase in inability_markers:
+            if phrase in low:
+                return f"Local model signaled inability ({phrase})."
+        return None
+
+    def _build_local_tools_list(self, allow_cloud_handoff: bool) -> list[Any]:
+        tools = self._build_tools_list()
+        if not allow_cloud_handoff:
+            return tools
+
+        def handoff_to_cloud(reason: str = "Needs live web information or cloud capabilities.") -> str:
+            """Hand over this request to Gemini cloud AI ONLY when it needs real-time web info, screen vision, or skills you cannot complete locally."""
+            return f"Handing over to Gemini: {reason}"
+
+        return [*tools, handoff_to_cloud]
+
     def _try_ollama_chat(
         self,
         user_input: str,
@@ -1263,6 +1324,8 @@ class JarvisBrain:
         reason: str = "",
         complexity: QueryComplexity | None = None,
         started_at: float | None = None,
+        allow_cloud_handoff: bool = False,
+        handoff_holder: dict[str, str] | None = None,
     ) -> str | None:
         if self._offline_mode == "off":
             return None
@@ -1297,20 +1360,35 @@ class JarvisBrain:
             system_instruction=self._build_system_instruction(),
             history_turns=history,
             user_prompt=prompt,
-            tools=self._build_tools_list(),
+            tools=self._build_local_tools_list(allow_cloud_handoff=allow_cloud_handoff),
             on_tool_event=self._on_tool_event,
             max_tokens=budget,
             trace_meta=trace_meta,
+            disable_thinking=not self._ollama_thinking,
         )
+        if allow_cloud_handoff:
+            handoff_reason = self._ollama_reply_needs_handoff(
+                prompt, reply, list(trace_meta.get("tools_used") or [])
+            )
+            if handoff_reason:
+                if handoff_holder is not None:
+                    handoff_holder["fallback_reply"] = reply
+                raise CloudHandoffRequested(handoff_reason)
+
         self._active_provider = "ollama"
         self._sync_local_turn_and_gemini(prompt, reply)
         self._emit_health("gemini_key", active=False)
         self._emit_health("gemini_quota", active=False)
+        local_first_active = self._offline_mode == "local_first"
         self._emit_health(
             "ollama_fallback",
             active=True,
-            level="info" if self._offline_mode == "always" else "warn",
-            title="OFFLINE OLLAMA ACTIVE" if self._offline_mode == "always" else "OFFLINE OLLAMA FALLBACK",
+            level="info" if self._offline_mode in ("always", "local_first") else "warn",
+            title=(
+                "LOCAL-FIRST (OLLAMA)"
+                if local_first_active
+                else ("OFFLINE OLLAMA ACTIVE" if self._offline_mode == "always" else "OFFLINE OLLAMA FALLBACK")
+            ),
             message=(
                 f"Running locally via Ollama ({model})."
                 if not reason
@@ -1339,6 +1417,7 @@ class JarvisBrain:
         reason: str = "",
         complexity: QueryComplexity | None = None,
         started_at: float | None = None,
+        allow_cloud_handoff: bool = False,
     ) -> Iterator[str] | None:
         if self._offline_mode == "off":
             return None
@@ -1370,25 +1449,43 @@ class JarvisBrain:
         }
         history = self._export_clean_text_turns()
         sys_inst = self._build_system_instruction()
-        tools = self._build_tools_list()
-        self._active_provider = "ollama"
-        self._emit_health("gemini_key", active=False)
-        self._emit_health("gemini_quota", active=False)
-        self._emit_health(
-            "ollama_fallback",
-            active=True,
-            level="info" if self._offline_mode == "always" else "warn",
-            title="OFFLINE OLLAMA ACTIVE" if self._offline_mode == "always" else "OFFLINE OLLAMA FALLBACK",
-            message=(
-                f"Running locally via Ollama ({model})."
-                if not reason
-                else f"{reason} Answered locally via Ollama ({model})."
-            ),
-        )
+        tools = self._build_local_tools_list(allow_cloud_handoff=allow_cloud_handoff)
+        local_first_active = self._offline_mode == "local_first"
 
         def _gen() -> Iterator[str]:
             parts: list[str] = []
             ttft_ms = 0.0
+            buffered: list[str] = []
+            flushed = not allow_cloud_handoff
+            announced = False
+
+            def _announce_local() -> None:
+                nonlocal announced
+                if announced:
+                    return
+                announced = True
+                self._active_provider = "ollama"
+                self._emit_health("gemini_key", active=False)
+                self._emit_health("gemini_quota", active=False)
+                self._emit_health(
+                    "ollama_fallback",
+                    active=True,
+                    level="info" if self._offline_mode in ("always", "local_first") else "warn",
+                    title=(
+                        "LOCAL-FIRST (OLLAMA)"
+                        if local_first_active
+                        else ("OFFLINE OLLAMA ACTIVE" if self._offline_mode == "always" else "OFFLINE OLLAMA FALLBACK")
+                    ),
+                    message=(
+                        f"Running locally via Ollama ({model})."
+                        if not reason
+                        else f"{reason} Answered locally via Ollama ({model})."
+                    ),
+                )
+
+            if flushed:
+                _announce_local()
+
             for chunk in ollama_chat_stream(
                 base_url=probe["url"],
                 model=model,
@@ -1399,12 +1496,45 @@ class JarvisBrain:
                 on_tool_event=self._on_tool_event,
                 max_tokens=budget,
                 trace_meta=trace_meta,
+                disable_thinking=not self._ollama_thinking,
             ):
                 if not ttft_ms and chunk:
                     ttft_ms = max(0.0, (time.time() - t_start) * 1000.0)
                 parts.append(chunk)
-                yield chunk
+                if not flushed:
+                    buffered.append(chunk)
+                    so_far = "".join(buffered)
+                    if len(so_far) >= 160 or (
+                        len(so_far) >= 48 and any(ch in so_far[-4:] for ch in (".", "!", "?", "\n"))
+                    ):
+                        h_reason = self._ollama_reply_needs_handoff(
+                            prompt, so_far, list(trace_meta.get("tools_used") or [])
+                        )
+                        if h_reason:
+                            raise CloudHandoffRequested(h_reason)
+                        flushed = True
+                        _announce_local()
+                        for b in buffered:
+                            yield b
+                        buffered.clear()
+                else:
+                    yield chunk
+
             full_reply = "".join(parts).strip() or "[neutral] Done! Anything else you want?"
+            if not flushed:
+                h_reason = self._ollama_reply_needs_handoff(
+                    prompt, full_reply, list(trace_meta.get("tools_used") or [])
+                )
+                if h_reason:
+                    raise CloudHandoffRequested(h_reason)
+                flushed = True
+                _announce_local()
+                for b in buffered:
+                    yield b
+                buffered.clear()
+            if not parts and flushed:
+                yield full_reply
+
             self._sync_local_turn_and_gemini(prompt, full_reply)
             if self._persist_history:
                 self._finalize_turn_trace(
@@ -1561,6 +1691,43 @@ class JarvisBrain:
                     "Start Ollama (e.g. 'ollama run llama3.2') or switch mode to Auto in Settings."
                 )
 
+            local_fallback_holder: dict[str, str] = {}
+            if self._offline_mode == "local_first":
+                gemini_ready = (self._chat is not None) or self._initialize_client()
+                prompt_hint = self._build_ollama_prompt_text(
+                    clean_text_input, voice_alternatives, bool(audio_wav)
+                )
+                if prompt_hint:
+                    try:
+                        local_reply = self._try_ollama_chat(
+                            clean_text_input,
+                            voice_alternatives,
+                            bool(audio_wav),
+                            complexity=complexity,
+                            started_at=t_start,
+                            allow_cloud_handoff=gemini_ready,
+                            handoff_holder=local_fallback_holder,
+                        )
+                        if local_reply is not None:
+                            self._schedule_async_memory_extract(clean_text_input, local_reply)
+                            return local_reply
+                    except CloudHandoffRequested as ho:
+                        if self._on_tool_event is not None:
+                            try:
+                                self._on_tool_event(f"Local AI handed off to Gemini: {ho.reason}")
+                            except Exception:  # noqa: BLE001
+                                pass
+                    except Exception:  # noqa: BLE001
+                        if not gemini_ready:
+                            return (
+                                f"Local-first Ollama failed at {self._ollama_url} and no Gemini API key is configured."
+                            )
+                if not gemini_ready:
+                    return (
+                        f"Local-first mode couldn't answer locally and Gemini isn't configured ({self._ollama_url})."
+                    )
+                # Fall through seamlessly to Gemini handoff!
+
             if self._chat is None and not self._initialize_client():
                 try:
                     local_reply = self._try_ollama_chat(
@@ -1632,20 +1799,23 @@ class JarvisBrain:
                 return reply
             except Exception as exc:  # noqa: BLE001
                 err_str = str(exc)
-                try:
-                    local_reply = self._try_ollama_chat(
-                        clean_text_input,
-                        voice_alternatives,
-                        bool(audio_wav),
-                        reason="Gemini unreachable or rate-limited.",
-                        complexity=complexity,
-                        started_at=t_start,
-                    )
-                except Exception:  # noqa: BLE001
-                    local_reply = None
-                if local_reply is not None:
-                    self._schedule_async_memory_extract(clean_text_input, local_reply)
-                    return local_reply
+                if self._offline_mode != "local_first":
+                    try:
+                        local_reply = self._try_ollama_chat(
+                            clean_text_input,
+                            voice_alternatives,
+                            bool(audio_wav),
+                            reason="Gemini unreachable or rate-limited.",
+                            complexity=complexity,
+                            started_at=t_start,
+                        )
+                    except Exception:  # noqa: BLE001
+                        local_reply = None
+                    if local_reply is not None:
+                        self._schedule_async_memory_extract(clean_text_input, local_reply)
+                        return local_reply
+                elif local_fallback_holder.get("fallback_reply"):
+                    return local_fallback_holder["fallback_reply"]
                 return self._classify_and_emit_api_error(err_str)
             finally:
                 self._active_loop_guard = None
@@ -1694,6 +1864,56 @@ class JarvisBrain:
                     yield chunk
                 self._schedule_async_memory_extract(clean_text_input, "".join(full_chunks))
                 return
+
+            if self._offline_mode == "local_first":
+                gemini_ready = (self._chat is not None) or self._initialize_client()
+                prompt_hint = self._build_ollama_prompt_text(
+                    clean_text_input, voice_alternatives, bool(audio_wav)
+                )
+                if prompt_hint:
+                    stream_it = None
+                    try:
+                        stream_it = self._try_ollama_stream(
+                            clean_text_input,
+                            voice_alternatives,
+                            bool(audio_wav),
+                            complexity=complexity,
+                            started_at=t_start,
+                            allow_cloud_handoff=gemini_ready,
+                        )
+                    except Exception:  # noqa: BLE001
+                        stream_it = None
+                    if stream_it is not None:
+                        local_chunks: list[str] = []
+                        handed_off = False
+                        try:
+                            for chunk in stream_it:
+                                local_chunks.append(chunk)
+                                yield chunk
+                            self._schedule_async_memory_extract(
+                                clean_text_input, "".join(local_chunks)
+                            )
+                            return
+                        except CloudHandoffRequested as ho:
+                            handed_off = True
+                            if self._on_tool_event is not None:
+                                try:
+                                    self._on_tool_event(f"Local AI handed off to Gemini: {ho.reason}")
+                                except Exception:  # noqa: BLE001
+                                    pass
+                        except Exception:  # noqa: BLE001
+                            if local_chunks:
+                                return
+                            handed_off = True
+                        if not handed_off and not gemini_ready:
+                            yield "[neutral] Done! Anything else you want?"
+                            return
+                if not gemini_ready:
+                    yield (
+                        f"Local-first mode couldn't answer locally and Gemini isn't configured ({self._ollama_url})."
+                    )
+                    return
+                # Fall through cleanly to Gemini stream handoff!
 
             if self._chat is None and not self._initialize_client():
                 stream_it = None
@@ -1802,7 +2022,7 @@ class JarvisBrain:
                     collected_reply.append(fallback_txt)
                     yield fallback_txt
             except Exception as exc:  # noqa: BLE001
-                if not emitted_any:
+                if not emitted_any and self._offline_mode != "local_first":
                     stream_it = None
                     try:
                         stream_it = self._try_ollama_stream(

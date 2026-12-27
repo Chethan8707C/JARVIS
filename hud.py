@@ -99,13 +99,22 @@ class HudBridgeApi:
         mode: str = "auto",
         url: str = "",
         model: str = "",
+        think: bool | None = None,
     ) -> dict[str, Any]:
-        """Configure offline Ollama fallback mode, endpoint URL, and model."""
-        return self._hud._handle_configure_ollama(mode, url, model)
+        """Configure local routing mode, endpoint URL, model, and thinking flag."""
+        return self._hud._handle_configure_ollama(mode, url, model, think)
 
     def refresh_ollama(self) -> dict[str, Any]:
         """Probe local Ollama server and return refreshed model availability."""
         return self._hud._handle_refresh_ollama()
+
+    def set_stt_mode(self, mode: str) -> dict[str, Any]:
+        """Switch speech-to-text privacy mode ('auto', 'local', or 'cloud')."""
+        return self._hud._handle_set_stt_mode(mode)
+
+    def get_stt_status(self) -> dict[str, Any]:
+        """Return active STT mode and faster-whisper offline readiness."""
+        return self._hud._handle_get_stt_status()
 
     def set_routing_mode(self, mode: str) -> dict[str, Any]:
         """Switch adaptive complexity routing mode ('auto', 'speed', or 'quality')."""
@@ -322,8 +331,10 @@ class JarvisHUD:
         on_push_clip_phone: Callable[[], tuple[bool, str]] | None = None,
         on_ring_phone: Callable[[], tuple[bool, str]] | None = None,
         ollama_status: dict[str, Any] | None = None,
-        on_configure_ollama: Callable[[str | None, str | None, str | None], tuple[dict[str, Any], str]] | None = None,
+        on_configure_ollama: Callable[[str | None, str | None, str | None, bool | None], tuple[dict[str, Any], str]] | None = None,
         on_refresh_ollama: Callable[[], dict[str, Any]] | None = None,
+        stt_status: dict[str, Any] | None = None,
+        on_set_stt_mode: Callable[[str], tuple[dict[str, Any], str]] | None = None,
         auto_memory: bool = True,
         on_toggle_auto_memory: Callable[[], bool] | None = None,
         on_toggle_mini_mode: Callable[[bool], None] | None = None,
@@ -369,6 +380,7 @@ class JarvisHUD:
         self._on_ring_phone = on_ring_phone
         self._on_configure_ollama = on_configure_ollama
         self._on_refresh_ollama = on_refresh_ollama
+        self._on_set_stt_mode = on_set_stt_mode
         self._on_toggle_auto_memory = on_toggle_auto_memory
         self._on_toggle_mini_mode = on_toggle_mini_mode
         self._on_set_routing_mode = on_set_routing_mode
@@ -429,6 +441,13 @@ class JarvisHUD:
             "url": "http://127.0.0.1:11434",
             "models": [],
             "selected_model": "llama3.2",
+            "think": False,
+        }
+        self._stt_status: dict[str, Any] = dict(stt_status) if stt_status else {
+            "mode": "auto",
+            "faster_whisper_installed": False,
+            "model_size": "base.en",
+            "device": "cpu",
         }
         self._auto_memory = bool(auto_memory)
         self._ai_stats: dict[str, Any] = dict(ai_stats) if ai_stats else {
@@ -486,6 +505,7 @@ class JarvisHUD:
                 "safe_guard": self._safe_guard,
                 "pending_confirmation": dict(self._pending_confirmation) if self._pending_confirmation else None,
                 "ollama_status": dict(self._ollama_status),
+                "stt_status": dict(self._stt_status),
                 "auto_memory": self._auto_memory,
                 "ai_stats": dict(self._ai_stats),
                 "mini_mode": self._mini_mode,
@@ -653,10 +673,14 @@ class JarvisHUD:
         mode: str | None = None,
         url: str | None = None,
         model: str | None = None,
+        think: bool | None = None,
     ) -> dict[str, Any]:
         if self._on_configure_ollama is None:
             return {"ok": False, "ollama_status": dict(self._ollama_status), "message": "Unavailable"}
-        info, msg = self._on_configure_ollama(mode, url, model)
+        try:
+            info, msg = self._on_configure_ollama(mode, url, model, think)
+        except TypeError:
+            info, msg = self._on_configure_ollama(mode, url, model)  # type: ignore[call-arg]
         with self._lock:
             self._ollama_status = dict(info)
         return {"ok": True, "ollama_status": dict(self._ollama_status), "message": msg}
@@ -668,6 +692,27 @@ class JarvisHUD:
         with self._lock:
             self._ollama_status = dict(info)
         return {"ollama_status": dict(self._ollama_status)}
+
+    def _handle_set_stt_mode(self, mode: str) -> dict[str, Any]:
+        if self._on_set_stt_mode is None:
+            return {"ok": False, "stt_status": dict(self._stt_status)}
+        info, msg = self._on_set_stt_mode(mode)
+        with self._lock:
+            self._stt_status = dict(info)
+        return {"ok": True, "stt_status": dict(self._stt_status), "message": msg}
+
+    def _handle_get_stt_status(self) -> dict[str, Any]:
+        with self._lock:
+            return {"stt_status": dict(self._stt_status)}
+
+    def set_stt_status(self, info: dict[str, Any]) -> None:
+        """Push refreshed STT privacy & faster-whisper status to the HUD drawer."""
+        with self._lock:
+            self._stt_status = dict(info or {})
+            payload = dict(self._stt_status)
+        self._eval_js(
+            f"window.jarvisHUD && window.jarvisHUD.setSttStatus({json.dumps(payload)});"
+        )
 
     def _handle_toggle_auto_memory(self) -> dict[str, Any]:
         if self._on_toggle_auto_memory is not None:

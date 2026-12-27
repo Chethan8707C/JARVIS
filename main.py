@@ -284,6 +284,8 @@ class JarvisApplication:
             ollama_status=self.brain.get_ollama_status(),
             on_configure_ollama=self._configure_ollama_from_hud,
             on_refresh_ollama=self._refresh_ollama_from_hud,
+            stt_status=self.voice.get_stt_status(),
+            on_set_stt_mode=self._set_stt_mode_from_hud,
             auto_memory=is_auto_memory_enabled(),
             on_toggle_auto_memory=self._toggle_auto_memory_from_hud,
             ai_stats=self._build_ai_stats_for_hud(),
@@ -670,8 +672,14 @@ class JarvisApplication:
         mode: str | None = None,
         url: str | None = None,
         model: str | None = None,
+        think: bool | None = None,
     ) -> tuple[dict[str, object], str]:
-        info, msg = self.brain.configure_ollama(mode=mode, url=url, model=model)
+        info, msg = self.brain.configure_ollama(mode=mode, url=url, model=model, think=think)
+        self._log_system(msg)
+        return info, msg
+
+    def _set_stt_mode_from_hud(self, mode: str) -> tuple[dict[str, object], str]:
+        info, msg = self.voice.set_stt_mode(mode)
         self._log_system(msg)
         return info, msg
 
@@ -1365,10 +1373,25 @@ class JarvisApplication:
                     self._listen_interrupt_event.clear()
 
     def _submit_active_audio(self, audio, stt_pool: ThreadPoolExecutor) -> None:
-        """Switch HUD to COMPUTING immediately and run STT + Gemini audio in parallel."""
+        """Switch HUD to COMPUTING immediately and run STT + Gemini audio in parallel (or local-only STT)."""
         self._ptt_event.clear()
         self._clear_wake_followup()
         self._set_state("THINKING")
+
+        if getattr(self.voice, "stt_mode", "auto") == "local":
+            candidates, stt_err = self.voice.transcribe_candidates(audio)
+            if candidates:
+                self._command_queue.put(("USER", candidates[0], candidates[1:], None))
+            else:
+                if stt_err == "offline_stt_unavailable":
+                    self._log_system(
+                        "Local-only STT mode is active, but faster-whisper could not transcribe — audio stayed offline."
+                    )
+                else:
+                    self._log_system("Didn't catch anything clear locally — want to try once more?")
+                if self._get_state() == "THINKING":
+                    self._set_state("STANDBY")
+            return
 
         try:
             wav_bytes = audio.get_wav_data(convert_rate=16000, convert_width=2)
@@ -1896,6 +1919,16 @@ def run_self_test() -> int:
 
         if _oll.normalize_offline_mode("fallback") != "auto":
             raise RuntimeError("Ollama offline mode normalization mismatch")
+        if _oll.normalize_offline_mode("local_first") != "local_first":
+            raise RuntimeError("Ollama local_first mode normalization mismatch")
+        import voice as _voice_mod
+
+        if _voice_mod.normalize_stt_mode("local") != "local":
+            raise RuntimeError("Voice strict local STT normalization mismatch")
+        try:
+            import faster_whisper as _fw  # noqa: F401
+        except ImportError as exc:
+            raise RuntimeError(f"faster-whisper package missing: {exc}") from exc
 
         cpx = _qrouter.analyze_query_complexity("Explain Python asyncio tradeoffs and write code")
         if cpx.tier not in ("moderate", "complex", "very_complex"):

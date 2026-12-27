@@ -51,6 +51,20 @@ except ImportError:
     sd = None  # type: ignore[assignment]
 
 DEFAULT_VOICE_PROFILE = "teen_girl"
+DEFAULT_STT_MODE = "auto"  # "auto" | "local" | "cloud"
+VALID_STT_MODES = ("auto", "local", "cloud")
+
+
+def normalize_stt_mode(mode: str | None) -> str:
+    """Normalize speech-to-text mode to 'auto', 'local', or 'cloud'."""
+    norm = (mode or DEFAULT_STT_MODE).strip().lower()
+    if norm in ("local", "offline", "whisper", "faster_whisper", "faster-whisper", "local_only"):
+        return "local"
+    if norm in ("cloud", "google", "online"):
+        return "cloud"
+    return "auto"
+
+
 VOICE_PREFS_PATH = data_path("jarvis_prefs.json")
 VOICE_PROFILES: dict[str, dict[str, str]] = {
     "teen_girl": {
@@ -402,6 +416,13 @@ class _OfflineWakeEngine:
             return False
         try:
             import clr  # type: ignore[import-untyped]
+
+            # Re-register warmup joiner after pythonnet's atexit hook so LIFO joins threads BEFORE PythonEngine.Shutdown().
+            try:
+                atexit.unregister(_join_warmup_threads)
+                atexit.register(_join_warmup_threads)
+            except Exception:  # noqa: BLE001
+                pass
 
             if _SYS_SPEECH_DLL.is_file():
                 clr.AddReference(str(_SYS_SPEECH_DLL))
@@ -857,6 +878,10 @@ class VoiceEngine:
         self._recent_spoken_lock = threading.Lock()
         self._recent_spoken: deque[tuple[float, str]] = deque(maxlen=8)
         self._voice_profile: str = _load_saved_voice_profile()
+        self._stt_mode: str = normalize_stt_mode(
+            os.getenv("JARVIS_STT_MODE") or load_jarvis_pref("stt_mode", DEFAULT_STT_MODE)
+        )
+        self._stt_warned_unavailable: bool = False
         saved_out = load_jarvis_pref("output_device", "")
         self._output_device: str | None = saved_out or None
 
@@ -894,6 +919,48 @@ class VoiceEngine:
         self._voice_profile = norm
         _save_voice_profile(norm)
         return True, VOICE_PROFILES[norm]["label"]
+
+    @property
+    def stt_mode(self) -> str:
+        """Return effective STT mode ('auto', 'local', or 'cloud')."""
+        env_m = os.getenv("JARVIS_STT_MODE", "").strip()
+        return normalize_stt_mode(env_m) if env_m else self._stt_mode
+
+    def set_stt_mode(self, mode: str) -> tuple[dict[str, Any], str]:
+        """Persist STT privacy/routing mode ('auto', 'local', or 'cloud')."""
+        norm = normalize_stt_mode(mode)
+        self._stt_mode = norm
+        save_jarvis_pref("stt_mode", norm)
+        status = self.get_stt_status()
+        if norm == "local" and not status["faster_whisper_installed"]:
+            msg = "STT set to Local Only, but faster-whisper isn't installed yet (no audio will be sent to Google)."
+        elif norm == "local":
+            msg = f"STT set to strict Local Offline Only (faster-whisper {status['model_size']} on {status['device']})."
+        elif norm == "cloud":
+            msg = "STT set to Cloud Google STT."
+        else:
+            msg = "STT set to Auto (Google STT with local faster-whisper offline fallback)."
+        return status, msg
+
+    def get_stt_status(self) -> dict[str, Any]:
+        """Return current STT mode and local faster-whisper readiness metadata."""
+        try:
+            import importlib.util
+
+            fw_installed = importlib.util.find_spec("faster_whisper") is not None
+        except Exception:  # noqa: BLE001
+            fw_installed = False
+        size = os.getenv("JARVIS_WHISPER_MODEL", "base.en").strip() or "base.en"
+        device = os.getenv("JARVIS_WHISPER_DEVICE", "cpu").strip() or "cpu"
+        loaded_obj = VoiceEngine._FASTER_WHISPER_MODEL
+        return {
+            "mode": self.stt_mode,
+            "faster_whisper_installed": fw_installed,
+            "model_size": size,
+            "device": device,
+            "loaded": bool(loaded_obj and loaded_obj is not False),
+            "error": VoiceEngine._FASTER_WHISPER_ERROR,
+        }
 
     @property
     def has_microphone(self) -> bool:
@@ -1483,30 +1550,40 @@ class VoiceEngine:
 
     _FASTER_WHISPER_LOCK = threading.Lock()
     _FASTER_WHISPER_MODEL: Any = None
+    _FASTER_WHISPER_ERROR: str = ""
 
     @staticmethod
-    def _load_faster_whisper_model() -> Any:
-        """Lazy-load optional faster-whisper CTranslate2 model for offline local STT."""
+    def _load_faster_whisper_model(force_cpu: bool = False) -> Any:
+        """Lazy-load faster-whisper CTranslate2 model for offline local STT."""
         with VoiceEngine._FASTER_WHISPER_LOCK:
-            if VoiceEngine._FASTER_WHISPER_MODEL is not None:
+            if not force_cpu and VoiceEngine._FASTER_WHISPER_MODEL is not None:
                 return VoiceEngine._FASTER_WHISPER_MODEL
             try:
                 from faster_whisper import WhisperModel
             except ImportError:
                 VoiceEngine._FASTER_WHISPER_MODEL = False
+                VoiceEngine._FASTER_WHISPER_ERROR = "faster-whisper is not installed."
                 return False
             size = os.getenv("JARVIS_WHISPER_MODEL", "base.en").strip() or "base.en"
-            try:
-                VoiceEngine._FASTER_WHISPER_MODEL = WhisperModel(size, device="auto", compute_type="int8")
-            except Exception:  # noqa: BLE001
+            # Default to CPU int8 so the 4 GB RTX 3050 VRAM stays free for local LLMs.
+            pref_dev = "cpu" if force_cpu else (os.getenv("JARVIS_WHISPER_DEVICE", "cpu").strip() or "cpu")
+            attempts = [(pref_dev, "int8")]
+            if pref_dev != "cpu":
+                attempts.append(("cpu", "int8"))
+            last_err = ""
+            for dev, ctype in attempts:
                 try:
-                    VoiceEngine._FASTER_WHISPER_MODEL = WhisperModel(size, device="cpu", compute_type="int8")
-                except Exception:  # noqa: BLE001
-                    VoiceEngine._FASTER_WHISPER_MODEL = False
-            return VoiceEngine._FASTER_WHISPER_MODEL
+                    VoiceEngine._FASTER_WHISPER_MODEL = WhisperModel(size, device=dev, compute_type=ctype)
+                    VoiceEngine._FASTER_WHISPER_ERROR = ""
+                    return VoiceEngine._FASTER_WHISPER_MODEL
+                except Exception as exc:  # noqa: BLE001
+                    last_err = str(exc)
+            VoiceEngine._FASTER_WHISPER_MODEL = False
+            VoiceEngine._FASTER_WHISPER_ERROR = last_err or "Failed to load faster-whisper model."
+            return False
 
     def transcribe_offline_faster_whisper(self, audio_data: sr.AudioData) -> str:
-        """Transcribe AudioData locally via optional faster-whisper when offline."""
+        """Transcribe AudioData locally via faster-whisper when offline or strict local."""
         model = self._load_faster_whisper_model()
         if not model:
             return ""
@@ -1516,14 +1593,31 @@ class VoiceEngine:
                 tmp_wav = tf.name
                 tf.write(audio_data.get_wav_data(convert_rate=16000, convert_width=2))
             kws = ", ".join(get_wake_keywords()[:6])
-            segs, _info = model.transcribe(
-                tmp_wav,
-                beam_size=1,
-                vad_filter=True,
-                initial_prompt=f"J.A.R.V.I.S. assistant command. Keywords: {kws}" if kws else None,
-            )
-            return " ".join(str(getattr(s, "text", "")).strip() for s in segs).strip()
-        except Exception:  # noqa: BLE001
+            prompt_hint = f"J.A.R.V.I.S. assistant command. Keywords: {kws}" if kws else None
+            try:
+                segs, _info = model.transcribe(
+                    tmp_wav,
+                    beam_size=1,
+                    vad_filter=True,
+                    initial_prompt=prompt_hint,
+                )
+                return " ".join(str(getattr(s, "text", "")).strip() for s in segs).strip()
+            except Exception as exc:  # noqa: BLE001
+                err_low = str(exc).lower()
+                if any(k in err_low for k in ("cublas", "cudnn", "cuda")):
+                    cpu_model = self._load_faster_whisper_model(force_cpu=True)
+                    if cpu_model:
+                        segs, _info = cpu_model.transcribe(
+                            tmp_wav,
+                            beam_size=1,
+                            vad_filter=True,
+                            initial_prompt=prompt_hint,
+                        )
+                        return " ".join(str(getattr(s, "text", "")).strip() for s in segs).strip()
+                VoiceEngine._FASTER_WHISPER_ERROR = str(exc)
+                return ""
+        except Exception as exc:  # noqa: BLE001
+            VoiceEngine._FASTER_WHISPER_ERROR = str(exc)
             return ""
         finally:
             if tmp_wav and os.path.exists(tmp_wav):
@@ -1533,12 +1627,28 @@ class VoiceEngine:
                     pass
 
     def transcribe_candidates(self, audio_data: sr.AudioData) -> tuple[list[str], str | None]:
-        """Transcribe AudioData via Google STT with optional local faster-whisper offline fallback."""
-        stt_mode = (os.getenv("JARVIS_STT_MODE", "auto") or "auto").strip().lower()
-        if stt_mode == "local":
+        """Transcribe AudioData honoring strict 'local', 'cloud', or 'auto' STT modes."""
+        mode = self.stt_mode
+        if mode == "local":
             local_txt = self.transcribe_offline_faster_whisper(audio_data)
             if local_txt:
+                self._stt_warned_unavailable = False
                 return [local_txt], None
+            # Strict privacy rule: NEVER fall back to Google STT in 'local' mode.
+            if VoiceEngine._FASTER_WHISPER_MODEL is False or VoiceEngine._FASTER_WHISPER_ERROR:
+                if not self._stt_warned_unavailable:
+                    self._stt_warned_unavailable = True
+                    msg = VoiceEngine._FASTER_WHISPER_ERROR or "Local faster-whisper STT is unavailable."
+                    self._emit_status(f"Offline STT unavailable (strict local mode blocked Google upload): {msg}")
+                    self._emit_health(
+                        "stt_offline",
+                        active=True,
+                        level="warn",
+                        title="OFFLINE STT UNAVAILABLE",
+                        message=f"Local STT is active so audio stays private, but faster-whisper failed: {msg}",
+                    )
+                return [], "offline_stt_unavailable"
+            return [], "unintelligible"
 
         stt_lang = os.getenv("JARVIS_STT_LANGUAGE", "en-IN").strip() or "en-IN"
         try:
@@ -1558,10 +1668,11 @@ class VoiceEngine:
         except sr.UnknownValueError:
             return [], "unintelligible"
         except sr.RequestError as exc:
-            local_txt = self.transcribe_offline_faster_whisper(audio_data)
-            if local_txt:
-                self._emit_status("Offline faster-whisper STT used.")
-                return [local_txt], None
+            if mode == "auto":
+                local_txt = self.transcribe_offline_faster_whisper(audio_data)
+                if local_txt:
+                    self._emit_status("Offline faster-whisper STT used.")
+                    return [local_txt], None
             self._emit_status(f"Speech recognition service unavailable: {exc}")
             return [], "service_error"
 

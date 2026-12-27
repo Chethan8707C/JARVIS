@@ -75,9 +75,12 @@
   const ollamaModeSelect = document.getElementById("ollama-mode-select");
   const ollamaModelSelect = document.getElementById("ollama-model-select");
   const ollamaUrlInput = document.getElementById("ollama-url-input");
+  const ollamaThinkBtn = document.getElementById("btn-ollama-think");
   const refreshOllamaBtn = document.getElementById("btn-refresh-ollama");
   const saveOllamaBtn = document.getElementById("btn-save-ollama");
   const ollamaStatusText = document.getElementById("ollama-status-text");
+  const sttModeSelect = document.getElementById("stt-mode-select");
+  const sttStatusText = document.getElementById("stt-status-text");
   const routingModeSelect = document.getElementById("routing-mode-select");
   const aiStatsText = document.getElementById("ai-stats-text");
   const autoMemoryBtn = document.getElementById("btn-auto-memory");
@@ -738,6 +741,7 @@
     setSafeGuard,
     setPendingConfirmation,
     setOllamaStatus,
+    setSttStatus,
     setAutoMemory,
     setAiStats,
     setMiniMode,
@@ -1104,8 +1108,48 @@
     });
   }
 
+  let ollamaThinkEnabled = false;
+
+  function setSttStatus(info) {
+    const cfg = info || {};
+    if (sttModeSelect && cfg.mode) {
+      sttModeSelect.value = cfg.mode;
+    }
+    if (sttStatusText) {
+      const hasFw = Boolean(cfg.faster_whisper_installed);
+      const modelSize = cfg.model_size || "base.en";
+      const dev = cfg.device || "cpu";
+      if (cfg.mode === "local") {
+        sttStatusText.textContent = hasFw
+          ? `Strict Local STT: faster-whisper (${modelSize} on ${dev}) — no audio leaves PC.`
+          : "Strict Local STT ON — faster-whisper missing! Audio is kept local and NOT sent to Google.";
+      } else if (cfg.mode === "cloud") {
+        sttStatusText.textContent = "Cloud STT: Google EN-IN.";
+      } else {
+        sttStatusText.textContent = hasFw
+          ? `Auto STT: Google online + local faster-whisper (${modelSize} on ${dev}) offline fallback.`
+          : "Auto STT: Google online (install faster-whisper for offline fallback).";
+      }
+    }
+  }
+
+  if (sttModeSelect) {
+    sttModeSelect.addEventListener("change", async () => {
+      if (!window.pywebview || !window.pywebview.api) return;
+      const res = await window.pywebview.api.set_stt_mode(sttModeSelect.value);
+      if (res && res.stt_status) setSttStatus(res.stt_status);
+    });
+  }
+
   function setOllamaStatus(info) {
     const cfg = info || {};
+    ollamaThinkEnabled = Boolean(cfg.think);
+    if (ollamaThinkBtn) {
+      ollamaThinkBtn.classList.toggle("active", ollamaThinkEnabled);
+      ollamaThinkBtn.textContent = ollamaThinkEnabled
+        ? "QWEN3 THINKING: ON"
+        : "QWEN3 THINKING: OFF (FAST TOOLS)";
+    }
     if (ollamaModeSelect && cfg.mode) {
       ollamaModeSelect.value = cfg.mode;
     }
@@ -1150,12 +1194,13 @@
     }
   }
 
-  async function applyOllamaConfig() {
+  async function applyOllamaConfig(overrideThink) {
     if (!window.pywebview || !window.pywebview.api) return;
     const mode = ollamaModeSelect ? ollamaModeSelect.value : "auto";
     const url = ollamaUrlInput ? ollamaUrlInput.value.trim() : "";
     const model = ollamaModelSelect ? ollamaModelSelect.value : "";
-    const res = await window.pywebview.api.configure_ollama(mode, url, model);
+    const nextThink = overrideThink !== undefined ? Boolean(overrideThink) : ollamaThinkEnabled;
+    const res = await window.pywebview.api.configure_ollama(mode, url, model, nextThink);
     if (res && res.ollama_status) {
       setOllamaStatus(res.ollama_status);
     }
@@ -1167,14 +1212,17 @@
     }
   }
 
+  if (ollamaThinkBtn) {
+    ollamaThinkBtn.addEventListener("click", () => applyOllamaConfig(!ollamaThinkEnabled));
+  }
   if (ollamaModeSelect) {
-    ollamaModeSelect.addEventListener("change", applyOllamaConfig);
+    ollamaModeSelect.addEventListener("change", () => applyOllamaConfig());
   }
   if (ollamaModelSelect) {
-    ollamaModelSelect.addEventListener("change", applyOllamaConfig);
+    ollamaModelSelect.addEventListener("change", () => applyOllamaConfig());
   }
   if (saveOllamaBtn) {
-    saveOllamaBtn.addEventListener("click", applyOllamaConfig);
+    saveOllamaBtn.addEventListener("click", () => applyOllamaConfig());
   }
   if (refreshOllamaBtn) {
     refreshOllamaBtn.addEventListener("click", async () => {
@@ -1943,6 +1991,7 @@
       setSafeGuard(snap.safe_guard !== false);
       setPendingConfirmation(snap.pending_confirmation || null);
       setOllamaStatus(snap.ollama_status);
+      setSttStatus(snap.stt_status);
       setAutoMemory(snap.auto_memory !== false);
       setAiStats(snap.ai_stats);
       setMiniMode(snap.mini_mode);

@@ -29,6 +29,7 @@ ORDERED_SUITES = [
     "test_ui_mini_overlay_and_android_routines_v12.py",
     "test_modular_split_and_selftest_v13.py",
     "test_openjarvis_upgrades_v14.py",
+    "test_local_first_and_offline_stt_v15.py",
 ]
 
 

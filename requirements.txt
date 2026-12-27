@@ -8,6 +8,7 @@ pillow>=10.0.0
 
 # Audio, Neural Wake/VAD & Speech
 edge-tts>=6.1.12
+faster-whisper>=1.1.0
 pygame>=2.6.0
 SpeechRecognition>=3.12.0
 pyaudio>=0.2.14

@@ -15,8 +15,16 @@ from security_guard import ToolLoopGuard, sanitize_untrusted_tool_output
 
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 DEFAULT_OLLAMA_MODEL = ""
-DEFAULT_OFFLINE_MODE = "auto"  # "auto" | "always" | "off"
-VALID_OFFLINE_MODES = ("auto", "always", "off")
+DEFAULT_OFFLINE_MODE = "auto"  # "local_first" | "auto" | "always" | "off"
+VALID_OFFLINE_MODES = ("local_first", "auto", "always", "off")
+
+
+class CloudHandoffRequested(Exception):
+    """Raised cleanly when local Ollama explicitly hands a turn off to Gemini cloud."""
+
+    def __init__(self, reason: str = "Task requires cloud capabilities.") -> None:
+        self.reason = (reason or "Task requires cloud capabilities.").strip()
+        super().__init__(self.reason)
 
 _PREFERRED_CHAT_MODELS = (
     "qwen2.5",
@@ -36,9 +44,14 @@ _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", flags=re.DOTALL | re.IGNOREC
 
 
 def normalize_offline_mode(mode: str | None) -> str:
-    """Normalize offline fallback mode to 'auto', 'always', or 'off'."""
+    """Normalize offline/local routing mode to 'local_first', 'auto', 'always', or 'off'."""
     norm = (mode or DEFAULT_OFFLINE_MODE).strip().lower()
     aliases = {
+        "local_first": "local_first",
+        "local-first": "local_first",
+        "localfirst": "local_first",
+        "prefer_local": "local_first",
+        "hybrid": "local_first",
         "auto": "auto",
         "fallback": "auto",
         "ollama": "always",
@@ -355,6 +368,16 @@ def _is_tools_unsupported_error(err: Exception) -> bool:
     return "does not support tools" in low or ("tool" in low and "400" in low)
 
 
+def _is_thinking_model(model: str) -> bool:
+    low = (model or "").strip().lower()
+    return any(tok in low for tok in ("qwen3", "deepseek-r1", "qwq", "gpt-oss"))
+
+
+def _is_think_unsupported_error(err: Exception) -> bool:
+    low = str(err).lower()
+    return "think" in low and ("400" in low or "invalid" in low or "unsupported" in low or "unknown" in low)
+
+
 def ollama_chat(
     base_url: str,
     model: str,
@@ -367,11 +390,13 @@ def ollama_chat(
     timeout: float = 45.0,
     max_tokens: int = 0,
     trace_meta: dict[str, Any] | None = None,
+    disable_thinking: bool = True,
 ) -> str:
     """Run an offline Ollama chat completion with automatic local tool calling."""
     messages = _build_ollama_messages(system_instruction, history_turns, user_prompt)
     schemas, tool_map = build_ollama_tool_schemas(tools or [])
     use_tools = bool(schemas)
+    send_think_false = bool(disable_thinking and _is_thinking_model(model))
     loop_guard = ToolLoopGuard()
 
     for _hop in range(max(1, int(max_tool_hops))):
@@ -384,12 +409,17 @@ def ollama_chat(
             "stream": False,
             "options": options,
         }
+        if send_think_false:
+            payload["think"] = False
         if use_tools and schemas:
             payload["tools"] = schemas
 
         try:
             resp = _post_ollama_chat(base_url, payload, timeout=timeout, stream=False)
         except Exception as exc:
+            if send_think_false and _is_think_unsupported_error(exc):
+                send_think_false = False
+                continue
             if use_tools and _is_tools_unsupported_error(exc):
                 use_tools = False
                 continue
@@ -417,6 +447,24 @@ def ollama_chat(
                 t_args = fn_obj.get("arguments", tc.get("arguments", {}))
                 if not t_name:
                     continue
+                if t_name == "handoff_to_cloud":
+                    raw_reason = ""
+                    if isinstance(t_args, dict):
+                        raw_reason = str(t_args.get("reason") or "")
+                    elif isinstance(t_args, str):
+                        try:
+                            raw_reason = str(json.loads(t_args).get("reason") or "")
+                        except Exception:  # noqa: BLE001
+                            raw_reason = t_args
+                    _execute_tool_call(
+                        tool_map,
+                        t_name,
+                        t_args,
+                        on_tool_event=on_tool_event,
+                        loop_guard=loop_guard,
+                        trace_meta=trace_meta,
+                    )
+                    raise CloudHandoffRequested(raw_reason or "Local model requested cloud handoff.")
                 tool_output = _execute_tool_call(
                     tool_map,
                     t_name,
@@ -454,11 +502,13 @@ def ollama_chat_stream(
     timeout: float = 45.0,
     max_tokens: int = 0,
     trace_meta: dict[str, Any] | None = None,
+    disable_thinking: bool = True,
 ) -> Iterator[str]:
     """Stream Ollama NDJSON reply chunks incrementally while supporting multi-hop tool calls."""
     messages = _build_ollama_messages(system_instruction, history_turns, user_prompt)
     schemas, tool_map = build_ollama_tool_schemas(tools or [])
     use_tools = bool(schemas)
+    send_think_false = bool(disable_thinking and _is_thinking_model(model))
     emitted_any = False
     loop_guard = ToolLoopGuard()
 
@@ -472,12 +522,17 @@ def ollama_chat_stream(
             "stream": True,
             "options": options,
         }
+        if send_think_false:
+            stream_payload["think"] = False
         if use_tools and schemas:
             stream_payload["tools"] = schemas
 
         try:
             resp = _post_ollama_chat(base_url, stream_payload, timeout=timeout, stream=True)
         except Exception as exc:
+            if send_think_false and _is_think_unsupported_error(exc):
+                send_think_false = False
+                continue
             if use_tools and _is_tools_unsupported_error(exc):
                 use_tools = False
                 continue
@@ -571,6 +626,24 @@ def ollama_chat_stream(
                 t_args = fn_obj.get("arguments", tc.get("arguments", {}))
                 if not t_name:
                     continue
+                if t_name == "handoff_to_cloud":
+                    raw_reason = ""
+                    if isinstance(t_args, dict):
+                        raw_reason = str(t_args.get("reason") or "")
+                    elif isinstance(t_args, str):
+                        try:
+                            raw_reason = str(json.loads(t_args).get("reason") or "")
+                        except Exception:  # noqa: BLE001
+                            raw_reason = t_args
+                    _execute_tool_call(
+                        tool_map,
+                        t_name,
+                        t_args,
+                        on_tool_event=on_tool_event,
+                        loop_guard=loop_guard,
+                        trace_meta=trace_meta,
+                    )
+                    raise CloudHandoffRequested(raw_reason or "Local model requested cloud handoff.")
                 tool_output = _execute_tool_call(
                     tool_map,
                     t_name,

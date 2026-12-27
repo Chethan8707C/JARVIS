@@ -240,6 +240,16 @@
         </div>
 
         <div class="drawer-group">
+          <label for="stt-mode-select" class="mic-device-label">SPEECH INPUT (OFFLINE / CLOUD STT)</label>
+          <select id="stt-mode-select" class="mic-select" title="Choose speech recognition privacy mode">
+            <option value="auto">Auto (Google STT &rarr; Local Whisper Fallback)</option>
+            <option value="local">Local Only (Faster-Whisper, Zero Google Upload)</option>
+            <option value="cloud">Cloud Only (Google STT)</option>
+          </select>
+          <span id="stt-status-text" class="drawer-hint">STT: checking faster-whisper...</span>
+        </div>
+
+        <div class="drawer-group">
           <label for="output-select" class="mic-device-label">MIC / AUDIO OUTPUT</label>
           <select id="output-select" class="mic-select" title="Select speaker or headphones output">
             <option value="">System Default</option>
@@ -370,12 +380,16 @@
         </div>
 
         <div class="drawer-group">
-          <span class="mic-device-label">OFFLINE AI FALLBACK (OLLAMA)</span>
-          <select id="ollama-mode-select" class="mic-select" title="When to use local Ollama LLM">
-            <option value="auto">Auto Fallback (Offline / Quota)</option>
-            <option value="always">Always Local (Ollama First)</option>
-            <option value="off">Disabled (Gemini Only)</option>
+          <span class="mic-device-label">LOCAL AI &amp; CLOUD HANDOFF (OLLAMA)</span>
+          <select id="ollama-mode-select" class="mic-select" title="Choose local Ollama vs Gemini routing mode">
+            <option value="local_first">Local First (Ollama &rarr; Gemini Handoff)</option>
+            <option value="auto">Auto Fallback (Gemini &rarr; Ollama Offline)</option>
+            <option value="always">Always Local (Ollama Only)</option>
+            <option value="off">Disabled (Gemini Cloud Only)</option>
           </select>
+          <button id="btn-ollama-think" class="drawer-toggle-btn" type="button" title="Toggle chain-of-thought thinking for Qwen3 / reasoning models (keep OFF for fast reliable tool calls)">
+            QWEN3 THINKING: OFF
+          </button>
           <div class="drawer-input-row">
             <select id="ollama-model-select" class="mic-select" style="flex:1;" title="Select installed Ollama model">
               <option value="">Auto-select best local model</option>
