@@ -1,0 +1,4 @@
+-keepattributes *Annotation*
+-dontwarn java.lang.invoke.*
+-keep public class com.jarvis.mobile.JarvisBackgroundService
+-keep public class com.jarvis.mobile.JarvisQuickTileService

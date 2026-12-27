@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>J.A.R.V.I.S. // Tactical AI HUD</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="hud-shell">
+    <!-- Decorative corner brackets -->
+    <div class="corner corner-tl"></div>
+    <div class="corner corner-tr"></div>
+    <div class="corner corner-bl"></div>
+    <div class="corner corner-br"></div>
+
+    <!-- Custom draggable header bar -->
+    <header class="hud-header pywebview-drag-region">
+      <div class="brand-cluster">
+        <span class="brand-tag">STARK INDUSTRIES // MARK VII OS</span>
+        <h1 class="brand-title">J.A.R.V.I.S.</h1>
+      </div>
+
+      <div class="header-right">
+        <div id="status-badge" class="status-badge state-standby" aria-live="polite">
+          <span class="status-dot"></span>
+          <span id="status-label">STANDBY</span>
+        </div>
+
+        <button
+          id="btn-settings"
+          class="win-btn settings-dots-btn"
+          type="button"
+          title="Settings (Mic Input, Audio Output, Voice, Persona, Stay Awake)"
+          aria-label="Open Settings"
+          aria-expanded="false"
+        >
+          &#8942;
+        </button>
+
+        <div class="window-controls">
+          <button id="btn-mini-mode" class="win-btn mini-mode-btn" type="button" title="Toggle Compact Floating Mini Overlay" aria-label="Toggle Mini Mode" aria-pressed="false">
+            &#9723;
+          </button>
+          <button id="btn-minimize" class="win-btn" type="button" title="Minimize to Taskbar" aria-label="Minimize">
+            &minus;
+          </button>
+          <button id="btn-tray" class="win-btn" type="button" title="Hide to System Tray (keeps listening for 'Jarvis')" aria-label="Hide to Tray">
+            &#9662;
+          </button>
+          <button id="btn-close" class="win-btn win-btn-close" type="button" title="Hide to Tray (Shift+Click to Quit)" aria-label="Hide to Tray or Quit">
+            &times;
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- In-App Health / Warning Banner (auto-hidden when healthy) -->
+    <div id="health-banner" class="health-banner hidden" role="status" aria-live="polite">
+      <div class="health-banner-text">
+        <strong id="health-banner-title">ALERT</strong>
+        <span id="health-banner-msg"></span>
+      </div>
+      <div class="health-banner-actions">
+        <button id="btn-health-action" class="drawer-mini-btn hidden" type="button">FIX IN SETTINGS</button>
+        <button id="btn-health-dismiss" class="memory-del-btn" type="button" title="Dismiss banner">&times;</button>
+      </div>
+    </div>
+
+    <!-- Safe Action Confirmation Bar -->
+    <div id="confirm-banner" class="confirm-banner hidden" role="alertdialog" aria-live="assertive">
+      <div class="health-banner-text">
+        <strong>CONFIRM ACTION</strong>
+        <span id="confirm-banner-msg"></span>
+      </div>
+      <div class="health-banner-actions">
+        <button id="btn-confirm-yes" class="drawer-mini-btn" type="button">CONFIRM</button>
+        <button id="btn-confirm-no" class="drawer-mini-btn warn-btn" type="button">CANCEL</button>
+      </div>
+    </div>
+
+    <!-- Main two-column tactical workspace -->
+    <main class="hud-main">
+      <!-- Left column: Arc Reactor Core + System Telemetry -->
+      <section class="reactor-panel">
+        <div class="reactor-stage" title="Click Arc Reactor to speak immediately">
+          <canvas id="arc-reactor-canvas" aria-label="J.A.R.V.I.S. Arc Reactor"></canvas>
+          <button
+            id="reactor-trigger"
+            class="reactor-hitbox"
+            type="button"
+            aria-label="Activate Voice Listening"
+            title="Click to activate J.A.R.V.I.S. listening"
+          >
+            <span id="reactor-core-readout" class="core-readout">CORE READY</span>
+          </button>
+        </div>
+        <p id="status-subtext" class="status-subtext">
+          SAY "JARVIS" OR CLICK CORE TO TRANSMIT
+        </p>
+
+        <div id="mini-status-strip" class="mini-status-strip hidden">
+          <span id="mini-last-reply" class="mini-last-reply">Ready — click Core or type a directive.</span>
+        </div>
+
+        <!-- 1-Click Quick Macro Chips -->
+        <div class="macro-chips-bar" role="group" aria-label="Quick Macros">
+          <button id="chip-gaming-mode" class="macro-chip" type="button" title="Mute passive wake chatter, disable HUD popups, keep Ctrl+Alt+J active, and turn Stay Awake ON">GAMING MODE</button>
+          <button id="chip-awake-1h" class="macro-chip" type="button" title="Keep laptop awake for 1 hour">STAY AWAKE 1H</button>
+          <button id="chip-mute-mic" class="macro-chip" type="button" title="Panic mute or unmute microphone">MUTE MIC</button>
+          <button id="chip-read-clipboard" class="macro-chip" type="button" title="Read and summarize what you just copied">CLIPBOARD</button>
+          <button id="chip-daily-briefing" class="macro-chip" type="button" title="Generate a grounded Daily Briefing (weather, alarms, notes, phone alerts)">BRIEFING</button>
+        </div>
+
+        <!-- Real-time CPU / RAM / Power telemetry + Timers/Notes Tabs -->
+        <div class="telemetry-card">
+          <div class="card-tabs-bar">
+            <div class="card-tabs">
+              <button id="tab-telemetry" class="card-tab-btn active" type="button">TELEMETRY</button>
+              <button id="tab-notes" class="card-tab-btn" type="button">NOTES &amp; TIMERS</button>
+            </div>
+            <span id="power-badge" class="power-badge">POWER: AC</span>
+          </div>
+
+          <div id="pane-telemetry" class="card-tab-pane">
+            <div class="metric-row">
+              <div class="metric-label-line">
+                <span>CPU LOAD</span>
+                <span id="cpu-value" class="metric-value">0.0%</span>
+              </div>
+              <div class="progress-track">
+                <div id="cpu-bar" class="progress-fill" style="width: 0%"></div>
+              </div>
+            </div>
+
+            <div class="metric-row">
+              <div class="metric-label-line">
+                <span>MEMORY ALLOCATION</span>
+                <span id="ram-value" class="metric-value">0.0 / 0.0 GB (0%)</span>
+              </div>
+              <div class="progress-track">
+                <div id="ram-bar" class="progress-fill" style="width: 0%"></div>
+              </div>
+            </div>
+          </div>
+
+          <div id="pane-notes" class="card-tab-pane hidden">
+            <div id="timers-list" class="timers-list"></div>
+            <textarea
+              id="notes-editor"
+              class="notes-editor"
+              rows="3"
+              placeholder="Quick personal notes (Documents/jarvis_notes.txt)..."
+            ></textarea>
+            <div class="notes-actions">
+              <button id="btn-save-notes" class="drawer-mini-btn" type="button">SAVE NOTES</button>
+              <button id="btn-cancel-all-timers" class="drawer-mini-btn warn-btn hidden" type="button">STOP ALL TIMERS</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right column: Live Transcript / Comms Log -->
+      <section class="transcript-panel">
+        <div class="panel-heading">
+          <span>COMMS &amp; DIAGNOSTIC TRANSCRIPT</span>
+          <div class="transcript-toolbar">
+            <input
+              id="history-search-input"
+              class="history-search-input"
+              type="text"
+              placeholder="Search history..."
+              title="Search saved chat history across days"
+            />
+            <button
+              id="btn-clear-history"
+              class="drawer-mini-btn warn-btn history-clear-btn"
+              type="button"
+              title="Clear all saved chat history and conversation memory"
+            >
+              CLEAR
+            </button>
+            <span id="clock-readout" class="clock-readout">--:--:--</span>
+          </div>
+        </div>
+
+        <div id="transcript-log" class="transcript-log" role="log" aria-live="polite"></div>
+      </section>
+    </main>
+
+    <!-- Bottom Command Input + Mic Controls -->
+    <footer class="hud-footer">
+      <form id="command-form" class="command-form" autocomplete="off">
+        <button
+          id="btn-mic-toggle"
+          class="mic-btn"
+          type="button"
+          title="Toggle passive wake-word listening"
+        >
+          <span class="mic-indicator"></span>
+          <span id="mic-label">MIC ON</span>
+        </button>
+
+        <input
+          id="command-input"
+          class="command-input"
+          type="text"
+          placeholder="Enter directive for J.A.R.V.I.S. (e.g. 'Run system diagnostics', 'Open Chrome')..."
+        />
+
+        <button id="btn-send" class="send-btn" type="submit">
+          TRANSMIT
+        </button>
+      </form>
+    </footer>
+
+    <!-- Left-Side Slide-Over Settings Drawer -->
+    <div id="drawer-backdrop" class="drawer-backdrop" aria-hidden="true"></div>
+    <aside id="settings-drawer" class="settings-drawer" aria-label="Settings Menu" aria-hidden="true">
+      <div class="drawer-header">
+        <span class="drawer-title">SETTINGS</span>
+        <button id="btn-close-settings" class="win-btn" type="button" title="Close Settings" aria-label="Close Settings">
+          &times;
+        </button>
+      </div>
+
+      <div class="drawer-body">
+        <div class="drawer-group">
+          <label for="mic-select" class="mic-device-label">MIC INPUT</label>
+          <select id="mic-select" class="mic-select" title="Select active microphone input">
+            <option value="">System Default</option>
+          </select>
+          <div class="mic-meter-wrap" title="Live microphone pickup level vs wake threshold">
+            <div class="mic-meter-track">
+              <div id="mic-meter-threshold" class="mic-meter-threshold" style="left: 15%"></div>
+              <div id="mic-meter-fill" class="mic-meter-fill" style="width: 0%"></div>
+            </div>
+            <span id="mic-meter-label" class="drawer-hint">Pickup: waiting...</span>
+          </div>
+        </div>
+
+        <div class="drawer-group">
+          <label for="output-select" class="mic-device-label">MIC / AUDIO OUTPUT</label>
+          <select id="output-select" class="mic-select" title="Select speaker or headphones output">
+            <option value="">System Default</option>
+          </select>
+        </div>
+
+        <div class="drawer-group">
+          <label for="voice-select" class="mic-device-label">VOICE STYLE</label>
+          <select id="voice-select" class="mic-select" title="Choose J.A.R.V.I.S. voice">
+            <option value="teen_girl">Teenage Girl (Desi)</option>
+          </select>
+        </div>
+
+        <div class="drawer-group">
+          <label for="persona-select" class="mic-device-label">PERSONA</label>
+          <select id="persona-select" class="mic-select" title="Choose J.A.R.V.I.S. personality">
+            <option value="desi_friend">Desi Friend</option>
+          </select>
+        </div>
+
+        <div class="drawer-group">
+          <label for="wake-words-input" class="mic-device-label">WAKE KEYWORDS</label>
+          <div class="drawer-input-row">
+            <input
+              id="wake-words-input"
+              class="drawer-text-input"
+              type="text"
+              placeholder="jarvis, rimaru"
+              title="Comma-separated wake names you can call (e.g. jarvis, rimaru)"
+            />
+            <button id="btn-save-wake-words" class="drawer-mini-btn" type="button" title="Save wake keywords">
+              SAVE
+            </button>
+          </div>
+          <div class="drawer-input-row">
+            <button id="btn-train-wake" class="drawer-mini-btn" type="button" title="Record 3 voice samples of a wake word for offline matching">
+              TRAIN 3x
+            </button>
+            <button id="btn-clear-wake-train" class="drawer-mini-btn warn-btn" type="button" title="Clear trained acoustic samples">
+              CLEAR
+            </button>
+            <span id="wake-train-status" class="drawer-hint" style="flex: 1;">Acoustic model: not trained yet</span>
+          </div>
+          <span class="drawer-hint">Call any name above before a command (e.g. "Rimaru open Chrome").</span>
+        </div>
+
+        <div class="drawer-group">
+          <span class="mic-device-label">BACKGROUND POWER, ECHO &amp; SAFE GUARD</span>
+          <button id="btn-keep-awake" class="drawer-toggle-btn" type="button" title="Prevent laptop from sleeping while hidden in tray">
+            STAY AWAKE: OFF
+          </button>
+          <button id="btn-echo-guard" class="drawer-toggle-btn active" type="button" title="Gate speaker playback tails and reject self-echo triggers">
+            ECHO GUARD: ON
+          </button>
+          <button id="btn-safe-guard" class="drawer-toggle-btn active" type="button" title="Require confirmation before shutdown, restart, closing apps, sending WhatsApp messages, or clearing all memories">
+            SAFE GUARD: ON
+          </button>
+        </div>
+
+        <div class="drawer-group">
+          <span class="mic-device-label">GLOBAL HOTKEYS (GAMES &amp; FULL-SCREEN)</span>
+          <button id="btn-hotkeys-toggle" class="drawer-toggle-btn active" type="button" title="Enable system-wide RegisterHotKey shortcuts">
+            GLOBAL HOTKEYS: ON
+          </button>
+          <div class="drawer-input-row">
+            <input id="hotkey-ptt-input" class="drawer-text-input" type="text" value="Ctrl+Alt+J" title="Listen / Show HUD shortcut" placeholder="Listen (Ctrl+Alt+J)" />
+            <input id="hotkey-mute-input" class="drawer-text-input" type="text" value="Ctrl+Alt+M" title="Panic Mute / Unmute shortcut" placeholder="Mute (Ctrl+Alt+M)" />
+          </div>
+          <div class="drawer-input-row">
+            <input id="hotkey-hud-input" class="drawer-text-input" type="text" value="Ctrl+Alt+H" title="Toggle HUD shortcut" placeholder="HUD (Ctrl+Alt+H)" />
+            <button id="btn-save-hotkeys" class="drawer-mini-btn" type="button" title="Apply and register global hotkeys">
+              APPLY
+            </button>
+          </div>
+          <span id="hotkey-status-text" class="drawer-hint">Listen: Ctrl+Alt+J | Panic Mute: Ctrl+Alt+M</span>
+        </div>
+
+        <div class="drawer-group">
+          <span class="mic-device-label">WALL-CLOCK &amp; DAILY ALARMS</span>
+          <div class="drawer-input-row">
+            <input id="alarm-time-input" class="drawer-text-input" type="text" placeholder="7:00 AM or 21:30" />
+            <select id="alarm-repeat-select" class="mic-select" style="max-width:110px;" title="Alarm repeat cadence">
+              <option value="daily">Daily</option>
+              <option value="once">Once</option>
+              <option value="weekdays">Weekdays</option>
+              <option value="weekends">Weekends</option>
+            </select>
+          </div>
+          <div class="drawer-input-row">
+            <input id="alarm-label-input" class="drawer-text-input" type="text" placeholder="Alarm label (e.g. Morning Standup)" />
+            <button id="btn-save-alarm" class="drawer-mini-btn" type="button" title="Schedule clock alarm">
+              ADD
+            </button>
+          </div>
+        </div>
+
+        <div class="drawer-group">
+          <span class="mic-device-label">CUSTOM MULTI-STEP ROUTINES</span>
+          <input id="routine-name-input" class="drawer-text-input" type="text" placeholder="Trigger phrase (e.g. Coding Mode)" />
+          <div class="drawer-input-row">
+            <input id="routine-actions-input" class="drawer-text-input" type="text" placeholder="open VS Code; start lo-fi music; stay awake" />
+            <button id="btn-save-routine" class="drawer-mini-btn" type="button" title="Save custom multi-step routine">
+              SAVE
+            </button>
+          </div>
+          <div id="routines-list" class="memory-list"></div>
+          <span class="drawer-hint">Say any routine phrase directly or click RUN anytime.</span>
+        </div>
+
+        <div class="drawer-group">
+          <span class="mic-device-label">GEMINI API KEY (DPAPI ENCRYPTED)</span>
+          <div class="drawer-input-row">
+            <input
+              id="api-key-input"
+              class="drawer-text-input"
+              type="password"
+              placeholder="Paste Gemini API key..."
+              title="Stored encrypted via Windows DPAPI"
+            />
+            <button id="btn-toggle-api-mask" class="drawer-mini-btn" type="button" title="Show/Hide key">
+              SHOW
+            </button>
+            <button id="btn-save-api-key" class="drawer-mini-btn" type="button" title="Encrypt and save API key">
+              SAVE
+            </button>
+          </div>
+          <span id="api-vault-status" class="drawer-hint">Vault: not checked</span>
+        </div>
+
+        <div class="drawer-group">
+          <span class="mic-device-label">OFFLINE AI FALLBACK (OLLAMA)</span>
+          <select id="ollama-mode-select" class="mic-select" title="When to use local Ollama LLM">
+            <option value="auto">Auto Fallback (Offline / Quota)</option>
+            <option value="always">Always Local (Ollama First)</option>
+            <option value="off">Disabled (Gemini Only)</option>
+          </select>
+          <div class="drawer-input-row">
+            <select id="ollama-model-select" class="mic-select" style="flex:1;" title="Select installed Ollama model">
+              <option value="">Auto-select best local model</option>
+            </select>
+            <button id="btn-refresh-ollama" class="drawer-mini-btn" type="button" title="Probe local Ollama server and models">
+              PROBE
+            </button>
+          </div>
+          <div class="drawer-input-row">
+            <input
+              id="ollama-url-input"
+              class="drawer-text-input"
+              type="text"
+              value="http://127.0.0.1:11434"
+              placeholder="http://127.0.0.1:11434"
+              title="Local Ollama server URL"
+            />
+            <button id="btn-save-ollama" class="drawer-mini-btn" type="button" title="Apply Ollama settings">
+              APPLY
+            </button>
+          </div>
+          <span id="ollama-status-text" class="drawer-hint">Ollama: checking local server...</span>
+        </div>
+
+        <div class="drawer-group">
+          <span class="mic-device-label">SMART AI ROUTING &amp; TRACE STATS</span>
+          <select id="routing-mode-select" class="mic-select" title="Adaptive prompt complexity routing mode">
+            <option value="auto">Auto Complexity Routing (Balanced)</option>
+            <option value="speed">Speed First (Low-Latency Lite)</option>
+            <option value="quality">Quality First (Deep Reasoning)</option>
+          </select>
+          <span id="ai-stats-text" class="drawer-hint">24h traces: waiting for first turn...</span>
+        </div>
+
+        <div class="drawer-group">
+          <span class="mic-device-label">LAPTOP–PHONE WI-FI SYNC (TLS + HMAC)</span>
+          <button id="btn-lan-sync" class="drawer-toggle-btn" type="button" title="Allow paired phone on your Wi-Fi to run commands &amp; sync memory/timers">
+            LAN SYNC: OFF
+          </button>
+          <div class="drawer-input-row">
+            <span id="lan-sync-info" class="drawer-hint" style="flex: 1;">Turn ON to view TLS address, QR code &amp; pairing code.</span>
+            <button id="btn-regen-sync-token" class="drawer-mini-btn" type="button" title="Generate new pairing token">
+              NEW CODE
+            </button>
+          </div>
+          <div id="lan-qr-box" class="hidden" style="display:flex;align-items:center;gap:8px;padding-top:4px;">
+            <img id="lan-sync-qr" alt="Scan to pair phone" style="width:92px;height:92px;border:1px solid rgba(0,240,255,0.4);border-radius:4px;background:#050a14;" />
+            <span id="lan-sync-fp" class="drawer-hint" style="word-break:break-all;">Scan QR in J.A.R.V.I.S. Android or tap AUTO-PAIR on phone.</span>
+          </div>
+          <span id="lan-phone-status" class="drawer-hint">No phone connected yet.</span>
+          <div id="lan-phone-actions" class="drawer-input-row hidden">
+            <button id="btn-push-clip-phone" class="drawer-mini-btn" type="button" title="Push laptop clipboard text to paired phone">
+              CLIP &rarr; PHONE
+            </button>
+            <button id="btn-ring-phone" class="drawer-mini-btn warn-btn" type="button" title="Ring paired phone aloud">
+              RING PHONE
+            </button>
+          </div>
+          <div id="lan-pair-requests" class="memory-list"></div>
+        </div>
+
+        <div class="drawer-group">
+          <span class="mic-device-label">SAVED CONTACTS &amp; MEMORY</span>
+          <button id="btn-auto-memory" class="drawer-toggle-btn active" type="button" title="Automatically save contacts, paths/URLs, and personal preferences from conversation">
+            AUTO-EXTRACT MEMORY: ON
+          </button>
+          <select id="memory-kind-select" class="mic-select" title="Type of item to save">
+            <option value="contact">Contact (Name + Number)</option>
+            <option value="shortcut">Shortcut (Alias + Path/URL)</option>
+            <option value="fact">Personal Fact / Preference</option>
+          </select>
+          <input
+            id="memory-key-input"
+            class="drawer-text-input"
+            type="text"
+            placeholder="Name / shortcut (e.g. Mom)"
+          />
+          <div class="drawer-input-row">
+            <input
+              id="memory-value-input"
+              class="drawer-text-input"
+              type="text"
+              placeholder="Phone, path, URL, or fact"
+            />
+            <button id="btn-save-memory" class="drawer-mini-btn" type="button" title="Save memory">
+              SAVE
+            </button>
+          </div>
+          <div id="memory-list" class="memory-list"></div>
+          <span class="drawer-hint">Used automatically by WhatsApp, shortcuts, and chat across restarts.</span>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
