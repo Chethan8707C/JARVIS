@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import ctypes
+from ctypes import wintypes
 import json
+import os
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -22,6 +25,73 @@ from history_store import (
 from tools import get_telemetry_snapshot
 
 VALID_STATES = ("STANDBY", "LISTENING", "THINKING", "SPEAKING")
+
+
+class _DWM_MARGINS(ctypes.Structure):
+    _fields_ = [
+        ("cxLeftWidth", ctypes.c_int),
+        ("cxRightWidth", ctypes.c_int),
+        ("cyTopHeight", ctypes.c_int),
+        ("cyBottomHeight", ctypes.c_int),
+    ]
+
+
+class _WIN_ACCENT_POLICY(ctypes.Structure):
+    _fields_ = [
+        ("AccentState", ctypes.c_int),
+        ("AccentFlags", ctypes.c_int),
+        ("GradientColor", ctypes.c_uint),
+        ("AnimationId", ctypes.c_int),
+    ]
+
+
+class _WIN_COMPOSITION_ATTR_DATA(ctypes.Structure):
+    _fields_ = [
+        ("Attribute", ctypes.c_int),
+        ("Data", ctypes.POINTER(_WIN_ACCENT_POLICY)),
+        ("SizeOfData", ctypes.c_size_t),
+    ]
+
+
+def _apply_windows_glass(window_obj: Any) -> None:
+    """Enable true per-pixel translucent DWM glass backdrop behind frameless WebView2."""
+    if os.name != "nt" or window_obj is None:
+        return
+    form = getattr(window_obj, "native", None)
+    if form is None:
+        return
+    try:
+        import clr  # type: ignore[import-untyped]
+        clr.AddReference("System.Drawing")
+        clr.AddReference("System.Windows.Forms")
+        from System.Drawing import Color  # type: ignore[import-not-found]
+        from System.Windows.Forms import MethodInvoker  # type: ignore[import-not-found]
+
+        def _apply() -> None:
+            try:
+                form.BackColor = Color.Black
+                hwnd = int(form.Handle.ToInt64())
+                if not hwnd:
+                    return
+                dwmapi = ctypes.windll.dwmapi
+                margins = _DWM_MARGINS(-1, -1, -1, -1)
+                dwmapi.DwmExtendFrameIntoClientArea(wintypes.HWND(hwnd), ctypes.byref(margins))
+                # DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2 (Windows 11)
+                corner = ctypes.c_int(2)
+                dwmapi.DwmSetWindowAttribute(wintypes.HWND(hwnd), 33, ctypes.byref(corner), 4)
+                # ACCENT_ENABLE_ACRYLICBLURBEHIND = 4 with subtle dark tint (0x06160F0C)
+                accent = _WIN_ACCENT_POLICY(4, 2, 0x06160F0C, 0)
+                data = _WIN_COMPOSITION_ATTR_DATA(19, ctypes.pointer(accent), ctypes.sizeof(accent))
+                ctypes.windll.user32.SetWindowCompositionAttribute(wintypes.HWND(hwnd), ctypes.byref(data))
+            except Exception:  # noqa: BLE001
+                pass
+
+        if getattr(form, "InvokeRequired", False):
+            form.Invoke(MethodInvoker(_apply))
+        else:
+            _apply()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 class HudBridgeApi:
@@ -397,8 +467,8 @@ class JarvisHUD:
         self._allow_quit = False
         self._persist_history = bool(persist_history)
         self._mini_mode = False
-        self._normal_size: tuple[int, int] = (900, 600)
-        self._mini_size: tuple[int, int] = (410, 132)
+        self._normal_size: tuple[int, int] = (1160, 710)
+        self._mini_size: tuple[int, int] = (420, 640)
 
         self._state = "STANDBY"
         self._mic_available = mic_available
@@ -1219,6 +1289,7 @@ class JarvisHUD:
             try:
                 self._window.show()
                 self._window.restore()
+                _apply_windows_glass(self._window)
             except Exception:  # noqa: BLE001
                 pass
 
@@ -1247,15 +1318,15 @@ class JarvisHUD:
             return self._mini_mode
 
     def set_mini_mode(self, enabled: bool) -> dict[str, Any]:
-        """Switch HUD between full 900x600 interface and compact always-on-top mini bar."""
+        """Switch HUD between full Home interface (1160x710) and Compact overlay (420x640)."""
         target = bool(enabled)
         win = self._window
         with self._lock:
             prev = self._mini_mode
             if target and not prev and win is not None:
                 try:
-                    w = int(getattr(win, "width", 900) or 900)
-                    h = int(getattr(win, "height", 600) or 600)
+                    w = int(getattr(win, "width", 1160) or 1160)
+                    h = int(getattr(win, "height", 710) or 710)
                     if w >= 600 and h >= 400:
                         self._normal_size = (w, h)
                 except Exception:  # noqa: BLE001
@@ -1274,6 +1345,7 @@ class JarvisHUD:
                 else:
                     win.on_top = False
                     win.resize(norm_w, norm_h)
+                _apply_windows_glass(win)
             except Exception:  # noqa: BLE001
                 pass
 
@@ -1311,18 +1383,20 @@ class JarvisHUD:
             title="J.A.R.V.I.S. // Tactical AI Interface",
             url=ui_index.as_uri(),
             js_api=bridge,
-            width=900,
-            height=600,
+            width=1160,
+            height=710,
             min_size=(360, 110),
             resizable=True,
             frameless=True,
             easy_drag=False,
+            transparent=True,
             hidden=self._start_hidden,
-            background_color="#050a14",
+            background_color="#000000",
         )
         self._window.events.closing += self._on_window_closing
 
         def _on_loaded() -> None:
+            _apply_windows_glass(self._window)
             self._ready.set()
             if on_started is not None:
                 on_started()

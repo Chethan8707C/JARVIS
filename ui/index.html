@@ -3,168 +3,129 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>J.A.R.V.I.S. // Tactical AI HUD</title>
+  <title>J.A.R.V.I.S. // Desktop Interface</title>
+  <link rel="stylesheet" href="fonts/fonts.css" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <div class="hud-shell">
-    <!-- Decorative corner brackets -->
-    <div class="corner corner-tl"></div>
-    <div class="corner corner-tr"></div>
-    <div class="corner corner-bl"></div>
-    <div class="corner corner-br"></div>
-
-    <!-- Custom draggable header bar -->
-    <header class="hud-header pywebview-drag-region">
-      <div class="brand-cluster">
-        <span class="brand-tag">STARK INDUSTRIES // MARK VII OS</span>
-        <h1 class="brand-title">J.A.R.V.I.S.</h1>
+    <!-- Left Navigation Rail (Home mode) -->
+    <nav class="hud-nav" aria-label="Primary Navigation">
+      <div class="nav-brand pywebview-drag-region">
+        <span class="nav-brand-title">Jarvis</span>
       </div>
 
-      <div class="header-right">
-        <div id="status-badge" class="status-badge state-standby" aria-live="polite">
-          <span class="status-dot"></span>
-          <span id="status-label">STANDBY</span>
-        </div>
+      <button id="nav-chat" class="nav-item active" data-nav="chat" type="button">Chat</button>
+      <button id="nav-routines" class="nav-item" data-nav="routines" type="button">Routines</button>
+      <button id="nav-notes" class="nav-item" data-nav="notes" type="button">Notes &amp; timers</button>
+      <button id="nav-memory" class="nav-item" data-nav="memory" type="button">Memory</button>
+      <button id="nav-activity" class="nav-item" data-nav="activity" type="button">Activity</button>
+      <button id="nav-settings" class="nav-item" data-nav="settings" type="button">Settings</button>
 
-        <button
-          id="btn-settings"
-          class="win-btn settings-dots-btn"
-          type="button"
-          title="Settings (Mic Input, Audio Output, Voice, Persona, Stay Awake)"
-          aria-label="Open Settings"
-          aria-expanded="false"
-        >
-          &#8942;
-        </button>
+      <div id="nav-connection-pill" class="nav-status-pill">● Ready · Standby</div>
+    </nav>
 
-        <div class="window-controls">
-          <button id="btn-mini-mode" class="win-btn mini-mode-btn" type="button" title="Toggle Compact Floating Mini Overlay" aria-label="Toggle Mini Mode" aria-pressed="false">
-            &#9723;
-          </button>
-          <button id="btn-minimize" class="win-btn" type="button" title="Minimize to Taskbar" aria-label="Minimize">
-            &minus;
-          </button>
-          <button id="btn-tray" class="win-btn" type="button" title="Hide to System Tray (keeps listening for 'Jarvis')" aria-label="Hide to Tray">
-            &#9662;
-          </button>
-          <button id="btn-close" class="win-btn win-btn-close" type="button" title="Hide to Tray (Shift+Click to Quit)" aria-label="Hide to Tray or Quit">
-            &times;
-          </button>
-        </div>
-      </div>
-    </header>
-
-    <!-- In-App Health / Warning Banner (auto-hidden when healthy) -->
-    <div id="health-banner" class="health-banner hidden" role="status" aria-live="polite">
-      <div class="health-banner-text">
-        <strong id="health-banner-title">ALERT</strong>
-        <span id="health-banner-msg"></span>
-      </div>
-      <div class="health-banner-actions">
-        <button id="btn-health-action" class="drawer-mini-btn hidden" type="button">FIX IN SETTINGS</button>
-        <button id="btn-health-dismiss" class="memory-del-btn" type="button" title="Dismiss banner">&times;</button>
-      </div>
-    </div>
-
-    <!-- Safe Action Confirmation Bar -->
-    <div id="confirm-banner" class="confirm-banner hidden" role="alertdialog" aria-live="assertive">
-      <div class="health-banner-text">
-        <strong>CONFIRM ACTION</strong>
-        <span id="confirm-banner-msg"></span>
-      </div>
-      <div class="health-banner-actions">
-        <button id="btn-confirm-yes" class="drawer-mini-btn" type="button">CONFIRM</button>
-        <button id="btn-confirm-no" class="drawer-mini-btn warn-btn" type="button">CANCEL</button>
-      </div>
-    </div>
-
-    <!-- Main two-column tactical workspace -->
+    <!-- Center Main Workspace -->
     <main class="hud-main">
-      <!-- Left column: Arc Reactor Core + System Telemetry -->
-      <section class="reactor-panel">
-        <div class="reactor-stage" title="Click Arc Reactor to speak immediately">
-          <canvas id="arc-reactor-canvas" aria-label="J.A.R.V.I.S. Arc Reactor"></canvas>
+      <!-- Slim Draggable Top Header & Window Controls -->
+      <header class="hud-header pywebview-drag-region">
+        <div class="brand-cluster">
+          <h1 class="brand-title">Jarvis</h1>
+          <span id="compact-status-pill" class="compact-status-pill">● Offline</span>
+        </div>
+
+        <div class="header-right">
+          <div id="status-badge" class="status-badge state-standby" aria-live="polite">
+            <span class="status-dot"></span>
+            <span id="status-label">STANDBY</span>
+          </div>
+
           <button
-            id="reactor-trigger"
-            class="reactor-hitbox"
+            id="btn-mini-mode"
+            class="win-pill-btn mini-mode-btn"
             type="button"
-            aria-label="Activate Voice Listening"
-            title="Click to activate J.A.R.V.I.S. listening"
+            title="Switch to Compact floating window (420x640)"
+            aria-label="Toggle Compact Mode"
+            aria-pressed="false"
           >
-            <span id="reactor-core-readout" class="core-readout">CORE READY</span>
+            Compact
           </button>
-        </div>
-        <p id="status-subtext" class="status-subtext">
-          SAY "JARVIS" OR CLICK CORE TO TRANSMIT
-        </p>
 
-        <div id="mini-status-strip" class="mini-status-strip hidden">
-          <span id="mini-last-reply" class="mini-last-reply">Ready — click Core or type a directive.</span>
-        </div>
+          <button
+            id="btn-settings"
+            class="win-btn settings-dots-btn"
+            type="button"
+            title="Settings (Mic Input, Audio Output, Voice, Persona, Stay Awake)"
+            aria-label="Open Settings"
+            aria-expanded="false"
+          >
+            &#8942;
+          </button>
 
-        <!-- 1-Click Quick Macro Chips -->
-        <div class="macro-chips-bar" role="group" aria-label="Quick Macros">
-          <button id="chip-gaming-mode" class="macro-chip" type="button" title="Mute passive wake chatter, disable HUD popups, keep Ctrl+Alt+J active, and turn Stay Awake ON">GAMING MODE</button>
-          <button id="chip-awake-1h" class="macro-chip" type="button" title="Keep laptop awake for 1 hour">STAY AWAKE 1H</button>
-          <button id="chip-mute-mic" class="macro-chip" type="button" title="Panic mute or unmute microphone">MUTE MIC</button>
-          <button id="chip-read-clipboard" class="macro-chip" type="button" title="Read and summarize what you just copied">CLIPBOARD</button>
-          <button id="chip-daily-briefing" class="macro-chip" type="button" title="Generate a grounded Daily Briefing (weather, alarms, notes, phone alerts)">BRIEFING</button>
-        </div>
-
-        <!-- Real-time CPU / RAM / Power telemetry + Timers/Notes Tabs -->
-        <div class="telemetry-card">
-          <div class="card-tabs-bar">
-            <div class="card-tabs">
-              <button id="tab-telemetry" class="card-tab-btn active" type="button">TELEMETRY</button>
-              <button id="tab-notes" class="card-tab-btn" type="button">NOTES &amp; TIMERS</button>
-            </div>
-            <span id="power-badge" class="power-badge">POWER: AC</span>
-          </div>
-
-          <div id="pane-telemetry" class="card-tab-pane">
-            <div class="metric-row">
-              <div class="metric-label-line">
-                <span>CPU LOAD</span>
-                <span id="cpu-value" class="metric-value">0.0%</span>
-              </div>
-              <div class="progress-track">
-                <div id="cpu-bar" class="progress-fill" style="width: 0%"></div>
-              </div>
-            </div>
-
-            <div class="metric-row">
-              <div class="metric-label-line">
-                <span>MEMORY ALLOCATION</span>
-                <span id="ram-value" class="metric-value">0.0 / 0.0 GB (0%)</span>
-              </div>
-              <div class="progress-track">
-                <div id="ram-bar" class="progress-fill" style="width: 0%"></div>
-              </div>
-            </div>
-          </div>
-
-          <div id="pane-notes" class="card-tab-pane hidden">
-            <div id="timers-list" class="timers-list"></div>
-            <textarea
-              id="notes-editor"
-              class="notes-editor"
-              rows="3"
-              placeholder="Quick personal notes (Documents/jarvis_notes.txt)..."
-            ></textarea>
-            <div class="notes-actions">
-              <button id="btn-save-notes" class="drawer-mini-btn" type="button">SAVE NOTES</button>
-              <button id="btn-cancel-all-timers" class="drawer-mini-btn warn-btn hidden" type="button">STOP ALL TIMERS</button>
-            </div>
+          <div class="window-controls">
+            <button id="btn-minimize" class="win-btn" type="button" title="Minimize to Taskbar" aria-label="Minimize">
+              &minus;
+            </button>
+            <button id="btn-tray" class="win-btn" type="button" title="Hide to System Tray (keeps listening)" aria-label="Hide to Tray">
+              &#9662;
+            </button>
+            <button id="btn-close" class="win-btn win-btn-close" type="button" title="Hide to Tray (Shift+Click to Quit)" aria-label="Hide Jarvis">
+              &times;
+            </button>
           </div>
         </div>
-      </section>
+      </header>
 
-      <!-- Right column: Live Transcript / Comms Log -->
-      <section class="transcript-panel">
-        <div class="panel-heading">
-          <span>COMMS &amp; DIAGNOSTIC TRANSCRIPT</span>
+      <!-- Alert Banners (auto-hidden when inactive) -->
+      <div id="health-banner" class="health-banner hidden" role="status" aria-live="polite">
+        <div class="health-banner-text">
+          <strong id="health-banner-title">ALERT</strong>
+          <span id="health-banner-msg"></span>
+        </div>
+        <div class="health-banner-actions">
+          <button id="btn-health-action" class="drawer-mini-btn hidden" type="button">FIX IN SETTINGS</button>
+          <button id="btn-health-dismiss" class="memory-del-btn" type="button" title="Dismiss banner">&times;</button>
+        </div>
+      </div>
+
+      <div id="confirm-banner" class="confirm-banner hidden" role="alertdialog" aria-live="assertive">
+        <div class="health-banner-text">
+          <strong>CONFIRM ACTION</strong>
+          <span id="confirm-banner-msg"></span>
+        </div>
+        <div class="health-banner-actions">
+          <button id="btn-confirm-yes" class="drawer-mini-btn" type="button">CONFIRM</button>
+          <button id="btn-confirm-no" class="drawer-mini-btn warn-btn" type="button">CANCEL</button>
+        </div>
+      </div>
+
+      <!-- View 1: Chat (Home Centerpiece & Compact View) -->
+      <section id="view-chat" class="center-view center-view-active">
+        <div class="hero-reactor-wrap">
+          <div class="reactor-stage" title="Click to talk to Jarvis">
+            <canvas id="arc-reactor-canvas" aria-label="J.A.R.V.I.S. Arc Reactor"></canvas>
+            <button
+              id="reactor-trigger"
+              class="reactor-hitbox"
+              type="button"
+              aria-label="Talk to Jarvis"
+              title="Click to activate J.A.R.V.I.S. listening"
+            >
+              <span id="reactor-core-readout" class="core-readout">READY</span>
+            </button>
+          </div>
+          <h2 id="hero-state-title" class="hero-state-title">Standby</h2>
+          <p id="status-subtext" class="status-subtext">
+            Say &ldquo;Jarvis&rdquo; or click the core to talk
+          </p>
+          <div id="mini-status-strip" class="mini-status-strip hidden">
+            <span id="mini-last-reply" class="mini-last-reply">Ready — click the core or type a directive.</span>
+          </div>
+        </div>
+
+        <section class="transcript-panel">
           <div class="transcript-toolbar">
+            <span class="transcript-label">CONVERSATION</span>
             <input
               id="history-search-input"
               class="history-search-input"
@@ -182,39 +143,189 @@
             </button>
             <span id="clock-readout" class="clock-readout">--:--:--</span>
           </div>
+
+          <div id="transcript-log" class="transcript-log" role="log" aria-live="polite"></div>
+        </section>
+
+        <!-- Quick Action Pill Chips -->
+        <div class="macro-chips-bar" role="group" aria-label="Quick Actions">
+          <button id="chip-gaming-mode" class="macro-chip" type="button" title="Mute passive wake chatter, disable HUD popups, keep Ctrl+Alt+J active, and turn Stay Awake ON">Gaming mode</button>
+          <button id="chip-teach-me" class="macro-chip" type="button" title="Start a guided quiz or explanation topic">Teach me</button>
+          <button id="chip-look-screen" class="macro-chip" type="button" title="Capture and inspect what is on your screen right now">Look at my screen</button>
+          <button id="chip-daily-briefing" class="macro-chip" type="button" title="Generate a grounded Daily Briefing (weather, alarms, notes, phone alerts)">Daily briefing</button>
+          <button id="chip-awake-1h" class="macro-chip home-only-chip" type="button" title="Keep laptop awake for 1 hour">Awake 1h</button>
+          <button id="chip-read-clipboard" class="macro-chip home-only-chip" type="button" title="Read and summarize what you just copied">Clipboard</button>
+          <button id="chip-mute-mic" class="macro-chip hidden" type="button" title="Panic mute or unmute microphone">Mute mic</button>
         </div>
 
-        <div id="transcript-log" class="transcript-log" role="log" aria-live="polite"></div>
+        <!-- Bottom Composer -->
+        <footer class="hud-footer">
+          <form id="command-form" class="command-form" autocomplete="off">
+            <input
+              id="command-input"
+              class="command-input"
+              type="text"
+              placeholder='Type, or say "Jarvis"'
+            />
+            <button
+              id="btn-mic-toggle"
+              class="mic-btn"
+              type="button"
+              title="Mute or unmute passive wake-word listening"
+            >
+              <span class="mic-indicator"></span>
+              <span id="mic-label">Mute</span>
+            </button>
+            <button id="btn-send" class="send-btn" type="submit">
+              Send
+            </button>
+          </form>
+        </footer>
+      </section>
+
+      <!-- View 2: Routines Center View -->
+      <section id="view-routines" class="center-view center-panel-view">
+        <div class="glass-card panel-card-full">
+          <div class="panel-card-head">
+            <h2>Routines &amp; Alarms</h2>
+            <button class="drawer-mini-btn nav-open-settings" type="button">Edit in Settings</button>
+          </div>
+          <p class="panel-card-sub">Multi-step voice routines and daily wall-clock alarms. Click any routine to run immediately.</p>
+          <div id="nav-routines-mirror" class="center-list-wrap"></div>
+        </div>
+      </section>
+
+      <!-- View 3: Notes & Timers Center View -->
+      <section id="view-notes" class="center-view center-panel-view">
+        <div class="glass-card panel-card-full">
+          <div class="panel-card-head">
+            <h2>Notes &amp; Active Timers</h2>
+            <span class="panel-card-sub">Synced with Documents/jarvis_notes.txt</span>
+          </div>
+          <div id="nav-timers-mirror" class="center-list-wrap"></div>
+          <textarea
+            id="nav-notes-mirror"
+            class="notes-editor notes-editor-lg"
+            rows="10"
+            placeholder="Write or edit personal notes..."
+          ></textarea>
+          <div class="notes-actions">
+            <button id="btn-nav-save-notes" class="drawer-mini-btn" type="button">Save Notes</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- View 4: Memory Center View -->
+      <section id="view-memory" class="center-view center-panel-view">
+        <div class="glass-card panel-card-full">
+          <div class="panel-card-head">
+            <h2>Long-Term Memory</h2>
+            <button class="drawer-mini-btn nav-open-settings" type="button">Manage in Settings</button>
+          </div>
+          <p class="panel-card-sub">Saved contacts, shortcuts, and personal preferences retrieved automatically via hybrid search.</p>
+          <div id="nav-memory-mirror" class="center-list-wrap"></div>
+        </div>
+      </section>
+
+      <!-- View 5: Activity & Routing Center View -->
+      <section id="view-activity" class="center-view center-panel-view">
+        <div class="glass-card panel-card-full">
+          <div class="panel-card-head">
+            <h2>Activity &amp; AI Routing</h2>
+            <button class="drawer-mini-btn nav-open-settings" type="button">Configure Engines</button>
+          </div>
+          <div id="activity-summary-grid" class="activity-grid">
+            <div class="glass-subcard">
+              <span class="subcard-kicker">24h Traces &amp; Savings</span>
+              <div id="activity-traces-text" class="subcard-body">Waiting for first turn...</div>
+            </div>
+            <div class="glass-subcard">
+              <span class="subcard-kicker">Local AI Engine (Ollama)</span>
+              <div id="activity-ollama-text" class="subcard-body">Checking local Ollama server...</div>
+            </div>
+            <div class="glass-subcard">
+              <span class="subcard-kicker">Speech Input Privacy</span>
+              <div id="activity-stt-text" class="subcard-body">Checking speech engine...</div>
+            </div>
+            <div class="glass-subcard">
+              <span class="subcard-kicker">Phone Wi-Fi Bridge</span>
+              <div id="activity-lan-text" class="subcard-body">LAN Sync status...</div>
+            </div>
+          </div>
+        </div>
       </section>
     </main>
 
-    <!-- Bottom Command Input + Mic Controls -->
-    <footer class="hud-footer">
-      <form id="command-form" class="command-form" autocomplete="off">
-        <button
-          id="btn-mic-toggle"
-          class="mic-btn"
-          type="button"
-          title="Toggle passive wake-word listening"
-        >
-          <span class="mic-indicator"></span>
-          <span id="mic-label">MIC ON</span>
-        </button>
+    <!-- Right Info Sidebar (Home mode: Timers, Coming up, This PC) -->
+    <aside class="hud-right">
+      <!-- Card 1: Timers -->
+      <section class="glass-card">
+        <div class="card-head-row">
+          <h2 class="card-heading">Timers</h2>
+          <button id="btn-cancel-all-timers" class="drawer-mini-btn warn-btn hidden" type="button">Stop all</button>
+        </div>
+        <div id="hero-timer-clock" class="hero-timer-clock">00:00</div>
+        <div id="hero-timer-label" class="card-muted-line">No active timer</div>
+        <div id="timers-list" class="timers-list"></div>
+      </section>
 
-        <input
-          id="command-input"
-          class="command-input"
-          type="text"
-          placeholder="Enter directive for J.A.R.V.I.S. (e.g. 'Run system diagnostics', 'Open Chrome')..."
-        />
+      <!-- Card 2: Coming up & Quick Notes -->
+      <section class="glass-card card-coming-up">
+        <div class="card-tabs-bar">
+          <div class="card-tabs">
+            <button id="tab-telemetry" class="card-tab-btn active" type="button">Coming up</button>
+            <button id="tab-notes" class="card-tab-btn" type="button">Notes</button>
+          </div>
+        </div>
 
-        <button id="btn-send" class="send-btn" type="submit">
-          TRANSMIT
-        </button>
-      </form>
-    </footer>
+        <div id="pane-telemetry" class="card-tab-pane">
+          <div id="coming-up-list" class="coming-up-list">
+            <div class="card-muted-line">No scheduled alarms or routines</div>
+          </div>
+        </div>
 
-    <!-- Left-Side Slide-Over Settings Drawer -->
+        <div id="pane-notes" class="card-tab-pane hidden">
+          <textarea
+            id="notes-editor"
+            class="notes-editor"
+            rows="4"
+            placeholder="Quick notes (Documents/jarvis_notes.txt)..."
+          ></textarea>
+          <div class="notes-actions">
+            <button id="btn-save-notes" class="drawer-mini-btn" type="button">SAVE NOTES</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Card 3: This PC -->
+      <section class="glass-card card-pc">
+        <div class="card-head-row">
+          <h2 class="card-heading">This PC</h2>
+          <span id="power-badge" class="power-badge">POWER: AC</span>
+        </div>
+        <div id="pc-summary-line" class="pc-summary-line">CPU 0% &middot; RAM 0%</div>
+        <div class="metric-row">
+          <div class="metric-label-line">
+            <span>CPU</span>
+            <span id="cpu-value" class="metric-value">0.0%</span>
+          </div>
+          <div class="progress-track">
+            <div id="cpu-bar" class="progress-fill" style="width: 0%"></div>
+          </div>
+        </div>
+        <div class="metric-row">
+          <div class="metric-label-line">
+            <span>RAM</span>
+            <span id="ram-value" class="metric-value">0.0 / 0.0 GB (0%)</span>
+          </div>
+          <div class="progress-track">
+            <div id="ram-bar" class="progress-fill" style="width: 0%"></div>
+          </div>
+        </div>
+      </section>
+    </aside>
+
+    <!-- Slide-Over Settings Drawer (preserves every control & ID) -->
     <div id="drawer-backdrop" class="drawer-backdrop" aria-hidden="true"></div>
     <aside id="settings-drawer" class="settings-drawer" aria-label="Settings Menu" aria-hidden="true">
       <div class="drawer-header">
@@ -250,7 +361,7 @@
         </div>
 
         <div class="drawer-group">
-          <label for="output-select" class="mic-device-label">MIC / AUDIO OUTPUT</label>
+          <label for="output-select" class="mic-device-label">AUDIO OUTPUT</label>
           <select id="output-select" class="mic-select" title="Select speaker or headphones output">
             <option value="">System Default</option>
           </select>
@@ -293,7 +404,7 @@
             </button>
             <span id="wake-train-status" class="drawer-hint" style="flex: 1;">Acoustic model: not trained yet</span>
           </div>
-          <span class="drawer-hint">Call any name above before a command (e.g. "Rimaru open Chrome").</span>
+          <span class="drawer-hint">Call any name above before a command (e.g. &ldquo;Rimaru open Chrome&rdquo;).</span>
         </div>
 
         <div class="drawer-group">
@@ -425,7 +536,7 @@
         </div>
 
         <div class="drawer-group">
-          <span class="mic-device-label">LAPTOP–PHONE WI-FI SYNC (TLS + HMAC)</span>
+          <span class="mic-device-label">LAPTOP&ndash;PHONE WI-FI SYNC (TLS + HMAC)</span>
           <button id="btn-lan-sync" class="drawer-toggle-btn" type="button" title="Allow paired phone on your Wi-Fi to run commands &amp; sync memory/timers">
             LAN SYNC: OFF
           </button>
@@ -436,7 +547,7 @@
             </button>
           </div>
           <div id="lan-qr-box" class="hidden" style="display:flex;align-items:center;gap:8px;padding-top:4px;">
-            <img id="lan-sync-qr" alt="Scan to pair phone" style="width:92px;height:92px;border:1px solid rgba(0,240,255,0.4);border-radius:4px;background:#050a14;" />
+            <img id="lan-sync-qr" alt="Scan to pair phone" style="width:92px;height:92px;border:1px solid rgba(111,227,255,0.4);border-radius:8px;background:#0c0f16;" />
             <span id="lan-sync-fp" class="drawer-hint" style="word-break:break-all;">Scan QR in J.A.R.V.I.S. Android or tap AUTO-PAIR on phone.</span>
           </div>
           <span id="lan-phone-status" class="drawer-hint">No phone connected yet.</span>

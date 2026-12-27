@@ -1,21 +1,23 @@
 (() => {
   const STATE_PROFILES = {
     STANDBY: {
-      rgb: [0, 240, 255],
+      rgb: [111, 227, 255],
       speed: 0.45,
       pulseSpeed: 1.8,
       pulseDepth: 0.14,
-      coreText: "CORE READY",
-      subtext: 'SAY "JARVIS" OR CLICK CORE TO TRANSMIT',
+      coreText: "READY",
+      heroTitle: "Standby",
+      subtext: 'Say "Jarvis" or click the core to talk',
       badgeClass: "state-standby",
     },
     LISTENING: {
-      rgb: [0, 255, 255],
+      rgb: [145, 244, 255],
       speed: 1.9,
       pulseSpeed: 5.5,
       pulseDepth: 0.28,
       coreText: "LISTENING",
-      subtext: "I'M LISTENING — GO AHEAD!",
+      heroTitle: "I\u2019m listening",
+      subtext: "Go ahead — I\u2019m listening",
       badgeClass: "state-listening",
     },
     THINKING: {
@@ -24,16 +26,18 @@
       pulseSpeed: 6.0,
       pulseDepth: 0.22,
       coreText: "COMPUTING",
+      heroTitle: "Computing\u2026",
       subtext: "COMPUTING RESPONSE...",
       badgeClass: "state-thinking",
     },
     SPEAKING: {
-      rgb: [0, 240, 255],
+      rgb: [111, 227, 255],
       speed: 1.5,
       pulseSpeed: 4.5,
       pulseDepth: 0.32,
       coreText: "TALKING",
-      subtext: "CHATTING WITH YOU...",
+      heroTitle: "Speaking",
+      subtext: "Chatting with you...",
       badgeClass: "state-speaking",
     },
   };
@@ -126,6 +130,26 @@
   const chipMuteMicBtn = document.getElementById("chip-mute-mic");
   const chipReadClipboardBtn = document.getElementById("chip-read-clipboard");
   const chipDailyBriefingBtn = document.getElementById("chip-daily-briefing");
+  const chipTeachMeBtn = document.getElementById("chip-teach-me");
+  const chipLookScreenBtn = document.getElementById("chip-look-screen");
+  const heroStateTitle = document.getElementById("hero-state-title");
+  const navConnectionPill = document.getElementById("nav-connection-pill");
+  const compactStatusPill = document.getElementById("compact-status-pill");
+  const heroTimerClock = document.getElementById("hero-timer-clock");
+  const heroTimerLabel = document.getElementById("hero-timer-label");
+  const comingUpListEl = document.getElementById("coming-up-list");
+  const pcSummaryLine = document.getElementById("pc-summary-line");
+  const navRoutinesMirror = document.getElementById("nav-routines-mirror");
+  const navTimersMirror = document.getElementById("nav-timers-mirror");
+  const navNotesMirror = document.getElementById("nav-notes-mirror");
+  const btnNavSaveNotes = document.getElementById("btn-nav-save-notes");
+  const navMemoryMirror = document.getElementById("nav-memory-mirror");
+  const activityTracesText = document.getElementById("activity-traces-text");
+  const activityOllamaText = document.getElementById("activity-ollama-text");
+  const activitySttText = document.getElementById("activity-stt-text");
+  const activityLanText = document.getElementById("activity-lan-text");
+  const navItemBtns = document.querySelectorAll(".nav-item[data-nav]");
+  const centerViewEls = document.querySelectorAll(".center-view");
   const hotkeysToggleBtn = document.getElementById("btn-hotkeys-toggle");
   const hotkeyPttInput = document.getElementById("hotkey-ptt-input");
   const hotkeyMuteInput = document.getElementById("hotkey-mute-input");
@@ -160,8 +184,8 @@
 
   // Smoothly interpolated visual parameters for fluid ring transitions.
   const anim = {
-    r: 0,
-    g: 240,
+    r: 111,
+    g: 227,
     b: 255,
     speed: 0.45,
     angleOuter: 0,
@@ -170,9 +194,32 @@
     lastFrame: performance.now(),
   };
 
+  let latestOllamaCfg = {};
+
+  function refreshConnectionPills() {
+    const mode = String(latestOllamaCfg.mode || "local_first").toLowerCase();
+    const avail = Boolean(latestOllamaCfg.available);
+    let label = "\u25cf Ready";
+    if (currentState === "LISTENING") {
+      label = "\u25cf Listening";
+    } else if (currentState === "THINKING") {
+      label = "\u25cf Computing";
+    } else if (currentState === "SPEAKING") {
+      label = "\u25cf Speaking";
+    } else if (mode === "always" || (mode === "local_first" && avail)) {
+      label = avail ? "\u25cf Local model \u00b7 ready" : "\u25cf Local model \u00b7 offline";
+    } else if (mode === "off") {
+      label = "\u25cf Cloud AI \u00b7 online";
+    } else {
+      label = avail ? "\u25cf Hybrid AI \u00b7 ready" : "\u25cf Cloud fallback";
+    }
+    if (navConnectionPill) navConnectionPill.textContent = label;
+    if (compactStatusPill) compactStatusPill.textContent = currentState === "STANDBY" ? (avail ? "\u25cf Online" : "\u25cf Offline") : label;
+  }
+
   function setupCanvasDPI() {
     const dpr = window.devicePixelRatio || 1;
-    const size = 236;
+    const size = document.body.classList.contains("mini-mode") ? 180 : 172;
     canvas.width = size * dpr;
     canvas.height = size * dpr;
     const scale = size / 256;
@@ -306,14 +353,24 @@
     }
     ctx.restore();
 
-    // Ring 4: Core boundary ring
-    const coreRadius = 48 + pulse * profile.pulseDepth * 8 + waveBoost * 5;
+    // Ring 4: Luminous glowing core (Main.dc.html / Compact.dc.html inspired)
+    const coreRadius = 42 + pulse * profile.pulseDepth * 7 + waveBoost * 5;
     ctx.save();
-    ctx.shadowBlur = 18 + waveBoost * 14;
+    ctx.shadowBlur = 20 + waveBoost * 16;
     ctx.shadowColor = rgba(anim.r, anim.g, anim.b, 0.95);
-    ctx.lineWidth = 2.5;
-    ctx.strokeStyle = rgba(anim.r, anim.g, anim.b, 0.92);
-    ctx.fillStyle = rgba(anim.r, anim.g, anim.b, 0.12 + pulse * 0.08 + waveBoost * 0.14);
+    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = rgba(anim.r, anim.g, anim.b, 0.95);
+    const coreGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, coreRadius);
+    if (currentState === "THINKING") {
+      coreGrad.addColorStop(0, "rgba(255, 245, 220, 0.92)");
+      coreGrad.addColorStop(0.45, "rgba(255, 195, 77, 0.55)");
+      coreGrad.addColorStop(1, "rgba(255, 174, 0, 0.08)");
+    } else {
+      coreGrad.addColorStop(0, "rgba(255, 255, 255, 0.92)");
+      coreGrad.addColorStop(0.42, "rgba(185, 243, 255, 0.65)");
+      coreGrad.addColorStop(1, "rgba(111, 227, 255, 0.06)");
+    }
+    ctx.fillStyle = coreGrad;
     ctx.beginPath();
     ctx.arc(cx, cy, coreRadius, 0, Math.PI * 2);
     ctx.fill();
@@ -333,6 +390,10 @@
     statusLabel.textContent = normalized;
     statusSubtext.textContent = profile.subtext;
     coreReadout.textContent = profile.coreText;
+    if (heroStateTitle) {
+      heroStateTitle.textContent = profile.heroTitle || normalized;
+    }
+    refreshConnectionPills();
     if (normalized !== "SPEAKING") {
       targetAudioLevel = 0;
     }
@@ -680,6 +741,9 @@
     ramValue.textContent = `${ramUsed.toFixed(1)} / ${ramTotal.toFixed(1)} GB (${ramPct.toFixed(0)}%)`;
     ramBar.style.width = `${Math.min(100, Math.max(0, ramPct))}%`;
     ramBar.classList.toggle("warn", ramPct >= 85);
+    if (pcSummaryLine) {
+      pcSummaryLine.textContent = `CPU ${Math.round(cpu)}% \u00b7 RAM ${Math.round(ramPct)}%`;
+    }
 
     if (data.battery_percent !== null && data.battery_percent !== undefined) {
       const tag = data.battery_plugged ? "CHG" : "BAT";
@@ -694,19 +758,19 @@
   }
 
   function setMicState(micEnabled, micAvailable) {
-    micToggleBtn.classList.remove("mic-off", "mic-unavailable");
+    micToggleBtn.classList.remove("mic-off", "mic-unavailable", "mic-muted");
     if (!micAvailable) {
-      micToggleBtn.classList.add("mic-unavailable");
-      micLabel.textContent = "NO MIC";
+      micToggleBtn.classList.add("mic-unavailable", "mic-muted");
+      micLabel.textContent = "No mic";
     } else if (!micEnabled) {
-      micToggleBtn.classList.add("mic-off");
-      micLabel.textContent = "MIC OFF";
+      micToggleBtn.classList.add("mic-off", "mic-muted");
+      micLabel.textContent = "Unmute";
     } else {
-      micLabel.textContent = "MIC ON";
+      micLabel.textContent = "Mute";
     }
     if (chipMuteMicBtn) {
       chipMuteMicBtn.classList.toggle("active", !micEnabled);
-      chipMuteMicBtn.textContent = !micAvailable ? "NO MIC" : !micEnabled ? "UNMUTE MIC" : "MUTE MIC";
+      chipMuteMicBtn.textContent = !micAvailable ? "No mic" : !micEnabled ? "Unmute mic" : "Mute mic";
     }
   }
 
@@ -842,8 +906,8 @@
 
   function formatStandbyHint(words) {
     const clean = Array.isArray(words) && words.length > 0 ? words : ["jarvis"];
-    const shown = clean.slice(0, 3).map((w) => `"${String(w).toUpperCase()}"`);
-    return `SAY ${shown.join(" OR ")} OR CLICK CORE TO TRANSMIT`;
+    const shown = clean.slice(0, 3).map((w) => `"${String(w)}"`);
+    return `Say ${shown.join(" or ")} or click the core to talk`;
   }
 
   function setWakeWords(words) {
@@ -923,15 +987,14 @@
     });
   }
 
-  function setMemoryEntries(entries) {
-    if (!memoryListEl) return;
-    memoryListEl.innerHTML = "";
-    const list = Array.isArray(entries) ? entries : [];
+  function renderMemoryIntoContainer(targetEl, list) {
+    if (!targetEl) return;
+    targetEl.innerHTML = "";
     if (list.length === 0) {
       const empty = document.createElement("div");
       empty.className = "memory-empty";
       empty.textContent = "No saved contacts, shortcuts, or facts yet.";
-      memoryListEl.appendChild(empty);
+      targetEl.appendChild(empty);
       return;
     }
     for (const item of list) {
@@ -959,7 +1022,7 @@
       delBtn.className = "memory-del-btn";
       delBtn.type = "button";
       delBtn.title = "Forget item";
-      delBtn.textContent = "×";
+      delBtn.textContent = "\u00d7";
       delBtn.addEventListener("click", async () => {
         if (!window.pywebview || !window.pywebview.api) return;
         const res = await window.pywebview.api.delete_memory_entry(item.id);
@@ -970,8 +1033,14 @@
 
       row.appendChild(meta);
       row.appendChild(delBtn);
-      memoryListEl.appendChild(row);
+      targetEl.appendChild(row);
     }
+  }
+
+  function setMemoryEntries(entries) {
+    const list = Array.isArray(entries) ? entries : [];
+    renderMemoryIntoContainer(memoryListEl, list);
+    renderMemoryIntoContainer(navMemoryMirror, list);
   }
 
   async function saveMemoryFromInputs() {
@@ -1022,26 +1091,19 @@
     return `${m}:${String(rem).padStart(2, "0")}`;
   }
 
-  function renderTimers() {
-    if (!timersListEl) return;
-    timersListEl.innerHTML = "";
-    const count = currentTimers.length;
-    if (tabNotesBtn) {
-      tabNotesBtn.textContent = count > 0 ? `NOTES & TIMERS (${count})` : "NOTES & TIMERS";
-    }
-    if (cancelAllTimersBtn) {
-      cancelAllTimersBtn.classList.toggle("hidden", count === 0);
-    }
-    for (const tm of currentTimers) {
+  function renderTimerListInto(container, list) {
+    if (!container) return;
+    container.innerHTML = "";
+    for (const tm of list) {
       const row = document.createElement("div");
       row.className = "timer-row";
       const lbl = document.createElement("span");
-      const icon = tm.kind === "alarm" ? "⏰" : "⏱";
+      const icon = tm.kind === "alarm" ? "\u23f0" : "\u23f1";
       lbl.textContent = `${icon} ${tm.label || "Timer"} (${formatDurationSec(tm.remaining_seconds || 0)})`;
       const xBtn = document.createElement("button");
       xBtn.className = "memory-del-btn";
       xBtn.type = "button";
-      xBtn.textContent = "×";
+      xBtn.textContent = "\u00d7";
       xBtn.title = "Cancel timer";
       xBtn.addEventListener("click", async () => {
         if (!window.pywebview || !window.pywebview.api) return;
@@ -1052,7 +1114,40 @@
       });
       row.appendChild(lbl);
       row.appendChild(xBtn);
-      timersListEl.appendChild(row);
+      container.appendChild(row);
+    }
+  }
+
+  function renderTimers() {
+    const count = currentTimers.length;
+    if (tabNotesBtn) {
+      tabNotesBtn.textContent = count > 0 ? `Notes (${count})` : "Notes";
+    }
+    if (cancelAllTimersBtn) {
+      cancelAllTimersBtn.classList.toggle("hidden", count === 0);
+    }
+    if (heroTimerClock && heroTimerLabel) {
+      if (count > 0) {
+        const sorted = [...currentTimers].sort((a, b) => (a.remaining_seconds || 0) - (b.remaining_seconds || 0));
+        const top = sorted[0];
+        heroTimerClock.textContent = formatDurationSec(top.remaining_seconds || 0);
+        heroTimerClock.classList.remove("idle");
+        heroTimerLabel.textContent = top.label || "Active timer";
+      } else {
+        heroTimerClock.textContent = "00:00";
+        heroTimerClock.classList.add("idle");
+        heroTimerLabel.textContent = "No active timer";
+      }
+    }
+    renderTimerListInto(timersListEl, currentTimers);
+    if (navTimersMirror) {
+      renderTimerListInto(navTimersMirror, currentTimers);
+      if (count === 0) {
+        const empty = document.createElement("div");
+        empty.className = "memory-empty";
+        empty.textContent = "No active timers or alarms right now.";
+        navTimersMirror.appendChild(empty);
+      }
     }
   }
 
@@ -1076,9 +1171,12 @@
   }, 1000);
 
   function setNotesText(text) {
-    if (!notesEditor) return;
-    if (document.activeElement !== notesEditor) {
-      notesEditor.value = String(text || "");
+    const val = String(text || "");
+    if (notesEditor && document.activeElement !== notesEditor) {
+      notesEditor.value = val;
+    }
+    if (navNotesMirror && document.activeElement !== navNotesMirror) {
+      navNotesMirror.value = val;
     }
   }
 
@@ -1130,6 +1228,9 @@
           ? `Auto STT: Google online + local faster-whisper (${modelSize} on ${dev}) offline fallback.`
           : "Auto STT: Google online (install faster-whisper for offline fallback).";
       }
+      if (activitySttText) {
+        activitySttText.textContent = sttStatusText.textContent;
+      }
     }
   }
 
@@ -1143,6 +1244,8 @@
 
   function setOllamaStatus(info) {
     const cfg = info || {};
+    latestOllamaCfg = cfg;
+    refreshConnectionPills();
     ollamaThinkEnabled = Boolean(cfg.think);
     if (ollamaThinkBtn) {
       ollamaThinkBtn.classList.toggle("active", ollamaThinkEnabled);
@@ -1190,6 +1293,9 @@
         ollamaStatusText.textContent = `Connected: ${cfg.selected_model || "ready"} (${count} model(s))${activeTag}`;
       } else {
         ollamaStatusText.textContent = `Not detected at ${cfg.url || "http://127.0.0.1:11434"} — run 'ollama serve' & 'ollama pull llama3.2'.`;
+      }
+      if (activityOllamaText) {
+        activityOllamaText.textContent = ollamaStatusText.textContent;
       }
     }
   }
@@ -1250,6 +1356,9 @@
           `${Number(s.local_offload_pct || 0).toFixed(0)}% local | ` +
           `Saved $${Number(s.estimated_savings_usd || 0).toFixed(4)}${mcpSuffix}`;
       }
+      if (activityTracesText) {
+        activityTracesText.textContent = aiStatsText.textContent;
+      }
     }
   }
 
@@ -1294,6 +1403,11 @@
         lanPhoneStatusEl.textContent = "Waiting for paired phone on Wi-Fi...";
       } else {
         lanPhoneStatusEl.textContent = "No phone connected yet.";
+      }
+      if (activityLanText) {
+        activityLanText.textContent = on
+          ? `${lanPhoneStatusEl.textContent} (${cfg.ip || "LAN"}:${cfg.port || 49272})`
+          : "LAN Sync disabled";
       }
     }
     if (lanPhoneActionsEl) {
@@ -1444,7 +1558,7 @@
     keepAwakeBtn.textContent = isOn ? "STAY AWAKE: ON (NO SLEEP)" : "STAY AWAKE: OFF";
     if (chipAwake1hBtn) {
       chipAwake1hBtn.classList.toggle("active", isOn);
-      chipAwake1hBtn.textContent = isOn ? "AWAKE: ON" : "STAY AWAKE 1H";
+      chipAwake1hBtn.textContent = isOn ? "Awake: ON" : "Awake 1h";
     }
   }
 
@@ -1452,7 +1566,7 @@
     const isOn = Boolean(active);
     if (chipGamingModeBtn) {
       chipGamingModeBtn.classList.toggle("active", isOn);
-      chipGamingModeBtn.textContent = isOn ? "GAMING MODE: ON" : "GAMING MODE";
+      chipGamingModeBtn.textContent = isOn ? "Gaming: ON" : "Gaming mode";
     }
   }
 
@@ -1542,6 +1656,34 @@
     chipDailyBriefingBtn.addEventListener("click", async () => {
       if (!window.pywebview || !window.pywebview.api) return;
       await window.pywebview.api.run_macro("daily_briefing");
+    });
+  }
+
+  if (chipTeachMeBtn) {
+    chipTeachMeBtn.addEventListener("click", async () => {
+      if (!window.pywebview || !window.pywebview.api) return;
+      await window.pywebview.api.submit_command("Teach me something interesting or quiz me");
+    });
+  }
+
+  if (chipLookScreenBtn) {
+    chipLookScreenBtn.addEventListener("click", async () => {
+      if (!window.pywebview || !window.pywebview.api) return;
+      await window.pywebview.api.submit_command("Look at my screen and help me");
+    });
+  }
+
+  if (btnNavSaveNotes && navNotesMirror) {
+    btnNavSaveNotes.addEventListener("click", async () => {
+      if (!window.pywebview || !window.pywebview.api) return;
+      const res = await window.pywebview.api.save_notes(navNotesMirror.value);
+      if (res && typeof res.notes_text === "string") {
+        setNotesText(res.notes_text);
+      }
+      btnNavSaveNotes.textContent = "Saved";
+      setTimeout(() => {
+        btnNavSaveNotes.textContent = "Save Notes";
+      }, 1200);
     });
   }
 
@@ -1714,15 +1856,14 @@
     });
   }
 
-  function setRoutines(routines) {
-    if (!routinesListEl) return;
-    routinesListEl.innerHTML = "";
-    const list = Array.isArray(routines) ? routines : [];
+  function renderRoutinesInto(container, list) {
+    if (!container) return;
+    container.innerHTML = "";
     if (list.length === 0) {
       const empty = document.createElement("div");
       empty.className = "memory-empty";
       empty.textContent = "No custom routines saved yet.";
-      routinesListEl.appendChild(empty);
+      container.appendChild(empty);
       return;
     }
     for (const r of list) {
@@ -1754,7 +1895,7 @@
       const delBtn = document.createElement("button");
       delBtn.className = "memory-del-btn";
       delBtn.type = "button";
-      delBtn.textContent = "×";
+      delBtn.textContent = "\u00d7";
       delBtn.title = "Delete routine";
       delBtn.addEventListener("click", async () => {
         if (!window.pywebview || !window.pywebview.api) return;
@@ -1768,7 +1909,40 @@
 
       row.appendChild(meta);
       row.appendChild(actions);
-      routinesListEl.appendChild(row);
+      container.appendChild(row);
+    }
+  }
+
+  function setRoutines(routines) {
+    const list = Array.isArray(routines) ? routines : [];
+    renderRoutinesInto(routinesListEl, list);
+    renderRoutinesInto(navRoutinesMirror, list);
+    if (comingUpListEl) {
+      comingUpListEl.innerHTML = "";
+      if (list.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "card-muted-line";
+        empty.textContent = "No scheduled routines yet";
+        comingUpListEl.appendChild(empty);
+      } else {
+        for (const r of list.slice(0, 4)) {
+          const item = document.createElement("div");
+          item.className = "coming-up-item";
+          const txt = document.createElement("span");
+          txt.textContent = r.name || "Routine";
+          const runPill = document.createElement("button");
+          runPill.className = "drawer-mini-btn";
+          runPill.type = "button";
+          runPill.textContent = "Run";
+          runPill.addEventListener("click", async () => {
+            if (!window.pywebview || !window.pywebview.api) return;
+            await window.pywebview.api.run_routine_now(r.id || r.name);
+          });
+          item.appendChild(txt);
+          item.appendChild(runPill);
+          comingUpListEl.appendChild(item);
+        }
+      }
     }
   }
 
@@ -1917,6 +2091,32 @@
     }
   }
 
+  function switchNavView(target) {
+    const viewName = target || "chat";
+    navItemBtns.forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.nav === viewName);
+    });
+    centerViewEls.forEach((el) => {
+      el.classList.toggle("center-view-active", el.id === `view-${viewName}`);
+    });
+  }
+
+  navItemBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.nav || "chat";
+      if (target === "settings") {
+        setDrawerOpen(true);
+        return;
+      }
+      setDrawerOpen(false);
+      switchNavView(target);
+    });
+  });
+
+  document.querySelectorAll(".nav-open-settings").forEach((btn) => {
+    btn.addEventListener("click", () => setDrawerOpen(true));
+  });
+
   function setMiniMode(enabled) {
     const isMini = Boolean(enabled);
     document.body.classList.toggle("mini-mode", isMini);
@@ -1926,12 +2126,18 @@
     if (miniModeBtn) {
       miniModeBtn.classList.toggle("active", isMini);
       miniModeBtn.setAttribute("aria-pressed", String(isMini));
-      miniModeBtn.title = isMini ? "Expand to Full Tactical HUD" : "Toggle Compact Floating Mini Overlay";
-      miniModeBtn.textContent = isMini ? "⤢" : "◻";
+      miniModeBtn.title = isMini ? "Expand to Full Home Interface" : "Switch to Compact Floating Window";
+      miniModeBtn.textContent = isMini ? "Expand" : "Compact";
+    }
+    if (commandInput) {
+      commandInput.placeholder = isMini ? "Ask anything" : 'Type, or say "Jarvis"';
     }
     if (isMini) {
       setDrawerOpen(false);
+      switchNavView("chat");
     }
+    setupCanvasDPI();
+    refreshConnectionPills();
   }
 
   if (miniModeBtn) {

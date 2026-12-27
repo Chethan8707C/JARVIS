@@ -84,8 +84,8 @@ def test_mini_overlay_mode_and_bridge_links() -> None:
     mini_callbacks: list[bool] = []
 
     class _FakeWindow:
-        width = 900
-        height = 600
+        width = 1160
+        height = 710
         on_top = False
 
         def resize(self, w: int, h: int, *_a) -> None:
@@ -115,13 +115,13 @@ def test_mini_overlay_mode_and_bridge_links() -> None:
 
     res1 = api.toggle_mini_mode()
     assert res1["mini_mode"] is True and h.is_mini_mode is True
-    assert resized[-1] == (410, 132)
+    assert resized[-1] == (420, 640)
     assert h._window.on_top is True
     assert mini_callbacks[-1] is True
 
     res2 = api.toggle_mini_mode()
     assert res2["mini_mode"] is False and h.is_mini_mode is False
-    assert resized[-1] == (900, 600)
+    assert resized[-1] == (1160, 710)
     assert h._window.on_top is False
     assert mini_callbacks[-1] is False
 
@@ -131,9 +131,10 @@ def test_mini_overlay_mode_and_bridge_links() -> None:
     file_url = api.open_external_url("file:///c:/Windows/win.ini")
     assert file_url["ok"] is False
 
-    # Check create_window min_size supports mini mode dimensions
+    # Check create_window enables transparent glass and supports mini mode dimensions
     hud_src = (ROOT / "hud.py").read_text(encoding="utf-8")
     assert "min_size=(360, 110)" in hud_src
+    assert "transparent=True" in hud_src
     print("PASS: test_mini_overlay_mode_and_bridge_links")
 
 
@@ -209,12 +210,15 @@ def test_desktop_ui_and_android_alarms_routines_wiring() -> None:
     css = (ROOT / "ui" / "style.css").read_text(encoding="utf-8")
     tray_py = (ROOT / "tray.py").read_text(encoding="utf-8")
 
-    for marker in ("btn-mini-mode", "mini-status-strip", "mini-last-reply"):
-        assert marker in html and marker in js, marker
+    for marker in ("btn-mini-mode", "mini-status-strip", "mini-last-reply", "hero-state-title", "nav-chat", "fonts/fonts.css"):
+        assert marker in html, marker
+    for marker in ("btn-mini-mode", "mini-status-strip", "mini-last-reply", "hero-state-title"):
+        assert marker in js, marker
     for marker in ("renderRichMessageBody", "code-copy-btn", "msg-copy-btn", "copyTextWithFeedback", "open_external_url", "setMiniMode"):
         assert marker in js, marker
-    for marker in (".code-block-card", "body.mini-mode", ".msg-copy-btn"):
+    for marker in (".code-block-card", "body.mini-mode", ".msg-copy-btn", "background: transparent !important", ".hud-nav", ".hud-right"):
         assert marker in css, marker
+    assert (ROOT / "ui" / "fonts" / "fonts.css").is_file()
     assert "Compact Mini Overlay" in tray_py
 
     # Verify JS uses safe textContent/DOM nodes instead of raw HTML injection in Markdown renderer
