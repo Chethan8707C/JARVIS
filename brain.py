@@ -563,7 +563,7 @@ _GROUP_KEYWORDS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("timer", re.compile(r"\b(?:timer|countdown|remind|reminder|in\s+\d+\s*(?:sec|min|hour))\b", re.I)),
     ("browser", re.compile(r"\b(?:browser|google|go\s+to|youtube|yt|gmail|github|instagram|netflix|chatgpt|website|site|webpage|web\s*page|tab|tabs|url|link|scroll\s+page|fill|http|www\.|login|log\s*in|sign\s*in|sign\s*on|oauth|account|search\s+(?:on|in|youtube|google|web))\b", re.I)),
     ("ui_inspect", re.compile(r"\b(?:can'?t\s+(?:u|you)\s+open|couldn'?t\s+open|not\s+open|didn'?t\s+open|focus|bring\s+to\s+front|running\s+apps?|tasks?|login|log\s*in|sign\s*in|after\s+login|settings?|display|in\s+that|inside|client)\b", re.I)),
-    ("ui_interact", re.compile(r"\b(?:click|tap|select|choose|pick|type\s+text|press\s+\w+|shortcut|hotkey|scroll|verify|inspect\s+ui|window|button|menu|login|log\s*in|sign\s*in|account|google|go\s+to|in\s+that|inside|then|then\s+click|settings?|display|client)\b", re.I)),
+    ("ui_interact", re.compile(r"\b(?:click|tap|select|choose|pick|type\s+text|type|write|notepad|press\s+\w+|shortcut|hotkey|scroll|verify|inspect\s+ui|window|button|menu|login|log\s*in|sign\s*in|account|google|go\s+to|in\s+that|inside|then|then\s+click|settings?|display|client|focus)\b", re.I)),
     ("whatsapp", re.compile(r"\b(?:whatsapp|wa|message|msg|text\s+\w+|send\s+to|chat\s+with)\b", re.I)),
     ("files", re.compile(r"\b(?:file|files|folder|pdf|docx|doc|document|resume|find|locate|summarize|summary|videos?|downloads?|desktop|pictures?|documents?)\b", re.I)),
     ("clipboard", re.compile(r"\b(?:clipboard|copied|copy|paste)\b", re.I)),

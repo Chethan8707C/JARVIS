@@ -11,7 +11,7 @@ jarvis_alarms.json
 jarvis_routines.json
 jarvis_traces.db*
 mcp_servers.json
-jarvis.log
+start_apps_cache.json
 *.log
 *.tmp
 *.bak

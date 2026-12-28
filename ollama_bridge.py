@@ -17,7 +17,7 @@ from security_guard import ToolLoopGuard, sanitize_untrusted_tool_output
 
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 DEFAULT_OLLAMA_MODEL = ""
-DEFAULT_OFFLINE_MODE = "auto"  # "local_first" | "auto" | "always" | "off"
+DEFAULT_OFFLINE_MODE = "local_first"  # "local_first" | "auto" | "always" | "off"
 VALID_OFFLINE_MODES = ("local_first", "auto", "always", "off")
 
 

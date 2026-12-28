@@ -361,16 +361,22 @@ def load_jarvis_pref(key: str, default: str = "") -> str:
     return default
 
 
+_SAVE_PREF_LOCK = threading.Lock()
+
+
 def save_jarvis_pref(key: str, value: str) -> None:
     """Persist a preference string to jarvis_prefs.json cleanly."""
     try:
-        data: dict[str, Any] = {}
-        if VOICE_PREFS_PATH.is_file():
-            loaded = json.loads(VOICE_PREFS_PATH.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                data = loaded
-        data[key] = value
-        VOICE_PREFS_PATH.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        with _SAVE_PREF_LOCK:
+            data: dict[str, Any] = {}
+            if VOICE_PREFS_PATH.is_file():
+                loaded = json.loads(VOICE_PREFS_PATH.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    data = loaded
+            data[key] = value
+            tmp = VOICE_PREFS_PATH.with_suffix(VOICE_PREFS_PATH.suffix + ".tmp")
+            tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            os.replace(tmp, VOICE_PREFS_PATH)
     except Exception:  # noqa: BLE001
         pass
 
