@@ -21,14 +21,17 @@ from typing import Any
 
 import psutil
 
+from app_paths import data_path
 from memory_store import resolve_shortcut_target
 
 from . import win_input as _win
 from . import safety_vision as _safety
 
 _START_APPS_LOCK = threading.Lock()
-
 _START_APPS_CACHE: list[dict[str, str]] | None = None
+_START_APPS_REFRESHING = False
+_START_APPS_DISK_TTL_SEC = 86400.0
+_START_APPS_CACHE_PATH = data_path("start_apps_cache.json")
 
 
 def _auto_click_riot_play_worker() -> None:
@@ -314,6 +317,7 @@ def _verify_app_launch(
         hint_stems.add(w)
 
     deadline = time.monotonic() + timeout_seconds
+    poll_idx = 0
     while time.monotonic() <= deadline:
         # 1. Check if a brand new visible non-Jarvis window opened.
         now_hwnds = _win._snapshot_visible_hwnds()
@@ -336,17 +340,18 @@ def _verify_app_launch(
         if activated_pid > 0 and psutil.pid_exists(activated_pid):
             return True, f"Opened {label}."
 
-        # 4. Check if new matching process started cleanly (handles UWP launchers / shims).
-        for proc in psutil.process_iter(["pid", "name"]):
-            try:
-                pid = int(proc.info["pid"])
-                if pid in before_pids:
+        # 4. Check if new matching process started cleanly (throttle full process scan to reduce CPU churn).
+        if poll_idx % 3 == 0:
+            for proc in psutil.process_iter(["pid", "name"]):
+                try:
+                    pid = int(proc.info["pid"])
+                    if pid in before_pids:
+                        continue
+                    pname = str(proc.info.get("name") or "").lower().removesuffix(".exe")
+                    if pname and any(st in pname or (len(pname) >= 4 and pname in st) for st in hint_stems):
+                        return True, f"Opened {label}."
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
                     continue
-                pname = str(proc.info.get("name") or "").lower().removesuffix(".exe")
-                if pname and any(st in pname or (len(pname) >= 4 and pname in st) for st in hint_stems):
-                    return True, f"Opened {label}."
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                continue
 
         # 5. If direct subprocess exited with a failure code immediately and nothing else spawned, fail fast.
         if direct_proc is not None:
@@ -354,7 +359,8 @@ def _verify_app_launch(
             if rc is not None and rc != 0:
                 return False, f"{label} exited with error code {rc}."
 
-        time.sleep(0.2)
+        poll_idx += 1
+        time.sleep(0.08)
 
     if direct_proc is not None and direct_proc.poll() is None:
         return True, f"Opened {label}."
@@ -363,11 +369,89 @@ def _verify_app_launch(
     return False, f"Windows did not show an active window or running process for {label}."
 
 
+def _read_start_apps_disk_cache() -> tuple[list[dict[str, str]] | None, bool]:
+    """Return (entries, is_fresh) from local JSON cache to avoid blocking startup on PowerShell."""
+    try:
+        if not _START_APPS_CACHE_PATH.is_file():
+            return None, False
+        raw = json.loads(_START_APPS_CACHE_PATH.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return None, False
+        saved_at = float(raw.get("saved_at", 0.0) or 0.0)
+        items = raw.get("apps")
+        if not isinstance(items, list) or not items:
+            return None, False
+        cleaned = [
+            {"Name": str(it.get("Name", "")).strip(), "AppID": str(it.get("AppID", "")).strip()}
+            for it in items
+            if isinstance(it, dict) and it.get("Name") and it.get("AppID")
+        ]
+        if not cleaned:
+            return None, False
+        is_fresh = (time.time() - saved_at) < _START_APPS_DISK_TTL_SEC
+        return cleaned, is_fresh
+    except Exception:  # noqa: BLE001
+        return None, False
+
+
+def _write_start_apps_disk_cache(entries: list[dict[str, str]]) -> None:
+    try:
+        tmp = _START_APPS_CACHE_PATH.with_suffix(".tmp")
+        tmp.write_text(
+            json.dumps({"saved_at": time.time(), "apps": entries}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        os.replace(tmp, _START_APPS_CACHE_PATH)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _refresh_start_apps_bg() -> None:
+    global _START_APPS_REFRESHING
+    try:
+        _load_start_apps(force_refresh=True)
+    finally:
+        with _START_APPS_LOCK:
+            _START_APPS_REFRESHING = False
+
+
+def _schedule_start_apps_refresh() -> None:
+    global _START_APPS_REFRESHING
+    with _START_APPS_LOCK:
+        if _START_APPS_REFRESHING:
+            return
+        _START_APPS_REFRESHING = True
+    threading.Thread(
+        target=_refresh_start_apps_bg,
+        name="jarvis-startapps-cache",
+        daemon=True,
+    ).start()
+
+
 def _load_start_apps(force_refresh: bool = False) -> list[dict[str, str]]:
     """Query and cache all Windows Start Apps (Win32 + Microsoft Store UWP/MSIX)."""
     global _START_APPS_CACHE
     if sys.platform != "win32":
         return []
+
+    needs_bg_refresh = False
+    with _START_APPS_LOCK:
+        if _START_APPS_CACHE is not None and not force_refresh:
+            return _START_APPS_CACHE
+        if not force_refresh:
+            disk_entries, is_fresh = _read_start_apps_disk_cache()
+            if disk_entries:
+                _START_APPS_CACHE = disk_entries
+                needs_bg_refresh = not is_fresh
+                cached_hit = _START_APPS_CACHE
+            else:
+                cached_hit = None
+        else:
+            cached_hit = None
+    if cached_hit is not None:
+        if needs_bg_refresh:
+            _schedule_start_apps_refresh()
+        return cached_hit
 
     with _START_APPS_LOCK:
         if _START_APPS_CACHE is not None and not force_refresh:
@@ -400,6 +484,7 @@ def _load_start_apps(force_refresh: bool = False) -> list[dict[str, str]]:
                         for item in parsed
                         if item.get("Name") and item.get("AppID")
                     ]
+                    _write_start_apps_disk_cache(_START_APPS_CACHE)
                     return _START_APPS_CACHE
         except Exception:  # noqa: BLE001
             pass
@@ -479,8 +564,22 @@ def _find_start_app(app_name: str, refresh: bool = False) -> tuple[str, str] | N
 
 
 def get_installed_app_names_hint(limit: int = 120) -> str:
-    """Return a comma-separated list of installed Start Apps for AI STT disambiguation."""
-    apps = _load_start_apps()
+    """Return a comma-separated list of installed Start Apps without blocking startup."""
+    global _START_APPS_CACHE
+    if _START_APPS_CACHE is not None:
+        apps = _START_APPS_CACHE
+    else:
+        disk_entries, is_fresh = _read_start_apps_disk_cache()
+        if disk_entries:
+            apps = disk_entries
+            with _START_APPS_LOCK:
+                if _START_APPS_CACHE is None:
+                    _START_APPS_CACHE = disk_entries
+            if not is_fresh:
+                _schedule_start_apps_refresh()
+        else:
+            _schedule_start_apps_refresh()
+            return ""
     names: list[str] = []
     seen: set[str] = set()
     skip = ("uninstall", "installer", "help", "support", "website")
@@ -521,15 +620,62 @@ def get_installed_app_names_hint(limit: int = 120) -> str:
     return ", ".join(names)
 
 
-def open_application(app_name: str) -> str:
-    """Launch ANY installed Windows application (Win32 desktop or Microsoft Store/UWP) by name.
+def _parse_riot_google_request(raw_name: str) -> tuple[bool, str, bool, bool] | None:
+    """Parse Riot/Valorant Google-account launch intents like 'valorant::google:chidanandar'."""
+    txt = (raw_name or "").strip()
+    low = txt.lower()
+    if "::" in low:
+        parts = [p.strip() for p in txt.split("::")]
+        base = parts[0].lower()
+        if any(k in base for k in ("valorant", "riot")):
+            acct = parts[1].split(":", 1)[-1].strip() if len(parts) > 1 else ""
+            if acct.lower() == "google":
+                acct = ""
+            return True, acct, True, ("valorant" in base or "play" in low)
+    if not any(k in low for k in ("valorant", "valorent", "valerant", "riot client", "royal client", "result client", "private client")):
+        return None
+    if not any(k in low for k in ("google", "account", "login", "sign in", "chidanand", "chethan", "robomanth")):
+        return None
+    stop_w = {
+        "google", "account", "gmail", "the", "my", "riot", "valorant", "valorent", "valerant",
+        "client", "or", "and", "open", "using", "with", "choose", "pick", "select", "via",
+        "that", "this", "login", "log", "sign", "in", "on", "to", "for", "from", "you",
+    }
+    acct = ""
+    for pat in (
+        r"(?:using|with|choose|pick|select|via|you)\s+(?:the\s+)?([a-z0-9._@-]{2,28}(?:\s+[a-z]{1,6})?)\s+(?:google\s+)?(?:account|gmail)",
+        r"(?:using|with|choose|pick|select|via)\s+(?:the\s+)?([a-z0-9._@-]{2,28})\s+in\s+google",
+        r"\b([a-z0-9._@-]{3,24})\s+(?:google\s+)?account\b",
+    ):
+        for m in re.finditer(pat, low):
+            toks = [w for w in m.group(1).split() if w not in stop_w]
+            cand = " ".join(toks).strip()
+            if cand and cand != "aur":
+                acct = cand
+                break
+        if acct:
+            break
+    if not acct:
+        m2 = re.search(r"\b(chidanand[a-z]*|chethan[a-z]*|chetan[a-z]*|robomanthan[a-z]*)\b", low)
+        if m2:
+            acct = m2.group(1)
+    return True, acct, ("google" in low or bool(acct)), ("valorant" in low or "valorent" in low or "valerant" in low)
 
-    Supports WhatsApp, Spotify, Chrome, Edge, VS Code, Eclipse, Notepad, Calculator,
-    Terminal, CMD, PowerShell, Explorer, Settings, Camera, Clock, Steam, Discord,
-    or any other app installed on Windows. Always use this tool when asked to open an app.
+
+def open_application(app_name: str) -> str:
+    """Launch ANY installed Windows application (Win32 desktop, Store/UWP, folder path, or Valorant Google login).
+
+    For Valorant or Riot Client with Google account login, pass 'valorant::google:<account>' (e.g.
+    'valorant::google:chidanandar' or 'valorant::google:chethan') to launch Riot Client, click Google,
+    pick the account in Chrome, and click Play automatically.
     """
     if not app_name or not app_name.strip():
         return "No application name was provided."
+
+    riot_google = _parse_riot_google_request(app_name)
+    if riot_google is not None:
+        _ok, acct_hint, want_g, play_val = riot_google
+        return _safety._launch_valorant_with_google(account_hint=acct_hint, want_google=want_g, launch_game=play_val)
 
     key = app_name.strip().lower()
     stt_app_aliases = {
@@ -546,11 +692,23 @@ def open_application(app_name: str) -> str:
         "violent": "valorant",
         "wall rant": "valorant",
         "well rent": "valorant",
+        "valorant client": "valorant",
+        "riot client": "riot client",
+        "private client": "riot client",
+        "royal client": "riot client",
+        "result client": "riot client",
+        "riot cline": "riot client",
+        "riot": "riot client",
         "we s code": "vscode",
         "vs cold": "vscode",
         "bs code": "vscode",
         "calci": "calculator",
     }
+    raw_strip = app_name.strip().strip("\"'")
+    dir_probe = re.sub(r"^(?:explorer|folder)\s*:\s*", "", raw_strip, flags=re.IGNORECASE).strip("\"'")
+    if dir_probe and sys.platform == "win32" and Path(os.path.expanduser(dir_probe)).is_dir():
+        from . import productivity as _prod
+        return _prod.open_folder_in_explorer(dir_probe)
     key = stt_app_aliases.get(key, key)
     shortcut_hit = resolve_shortcut_target(app_name)
     if shortcut_hit is not None:
@@ -565,6 +723,25 @@ def open_application(app_name: str) -> str:
             except OSError:
                 pass
     if key in ("valorant", "riot valorant"):
+        return _launch_valorant()
+    if key in ("riot client", "riot"):
+        riot_services = Path(r"C:\Riot Games\Riot Client\RiotClientServices.exe")
+        if riot_services.is_file():
+            before_h = _win._snapshot_visible_hwnds()
+            before_p = _win._snapshot_running_pids()
+            try:
+                proc = subprocess.Popen(
+                    [str(riot_services), "--launch-product=valorant", "--launch-patchline=live"],
+                    cwd=str(riot_services.parent),
+                )
+                ok, vmsg = _verify_app_launch(
+                    before_h, before_p, "Riot Client",
+                    process_hints=("RiotClientUx.exe", "Riot Client.exe", "RiotClientServices.exe"),
+                    direct_proc=proc, timeout_seconds=5.0,
+                )
+                return vmsg if ok else f"Started Riot Client, though Windows didn't show its window yet ({vmsg})."
+            except OSError:
+                pass
         return _launch_valorant()
 
     uri_schemes: dict[str, tuple[str, str]] = {
@@ -644,70 +821,14 @@ def open_application(app_name: str) -> str:
                 r"%USERPROFILE%\eclipse\java-2025-09\eclipse\eclipse.exe",
             ],
         },
-        "chrome": {
-            "label": "Google Chrome",
-            "candidates": [
-                "chrome.exe",
-                r"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
-                r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe",
-                r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe",
-                "chrome",
-            ],
-        },
-        "google chrome": {
-            "label": "Google Chrome",
-            "candidates": [
-                "chrome.exe",
-                r"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
-                r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe",
-                r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe",
-                "chrome",
-            ],
-        },
-        "edge": {
-            "label": "Microsoft Edge",
-            "candidates": [
-                "msedge.exe",
-                r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
-                r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe",
-            ],
-        },
-        "microsoft edge": {
-            "label": "Microsoft Edge",
-            "candidates": [
-                "msedge.exe",
-                r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
-                r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe",
-            ],
-        },
-        "whatsapp": {
-            "label": "WhatsApp",
-            "candidates": [
-                r"%LOCALAPPDATA%\WhatsApp\WhatsApp.exe",
-            ],
-            "procs": ("WhatsApp.exe", "WhatsApp.Root.exe"),
-        },
-        "spotify": {
-            "label": "Spotify",
-            "candidates": [
-                r"%APPDATA%\Spotify\Spotify.exe",
-            ],
-            "procs": ("Spotify.exe",),
-        },
-        "discord": {
-            "label": "Discord",
-            "candidates": [
-                r"%LOCALAPPDATA%\Discord\app-*\Discord.exe",
-            ],
-            "procs": ("Discord.exe",),
-        },
-        "telegram": {
-            "label": "Telegram",
-            "candidates": [
-                r"%APPDATA%\Telegram Desktop\Telegram.exe",
-            ],
-            "procs": ("Telegram.exe",),
-        },
+        "chrome": {"label": "Google Chrome", "candidates": ["chrome.exe", r"%ProgramFiles%\Google\Chrome\Application\chrome.exe", r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe", r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe", "chrome"]},
+        "google chrome": {"label": "Google Chrome", "candidates": ["chrome.exe", r"%ProgramFiles%\Google\Chrome\Application\chrome.exe", r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe", r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe", "chrome"]},
+        "edge": {"label": "Microsoft Edge", "candidates": ["msedge.exe", r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe", r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"]},
+        "microsoft edge": {"label": "Microsoft Edge", "candidates": ["msedge.exe", r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe", r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"]},
+        "whatsapp": {"label": "WhatsApp", "candidates": [r"%LOCALAPPDATA%\WhatsApp\WhatsApp.exe"], "procs": ("WhatsApp.exe", "WhatsApp.Root.exe")},
+        "spotify": {"label": "Spotify", "candidates": [r"%APPDATA%\Spotify\Spotify.exe"], "procs": ("Spotify.exe",)},
+        "discord": {"label": "Discord", "candidates": [r"%LOCALAPPDATA%\Discord\app-*\Discord.exe"], "procs": ("Discord.exe",)},
+        "telegram": {"label": "Telegram", "candidates": [r"%APPDATA%\Telegram Desktop\Telegram.exe"], "procs": ("Telegram.exe",)},
         "notepad": {
             "label": "Notepad",
             "candidates": ["notepad.exe", "notepad"],

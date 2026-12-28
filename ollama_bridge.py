@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import http.client
 import inspect
 import json
 import re
+import threading
 import typing
 import urllib.error
 import urllib.parse
@@ -332,6 +334,73 @@ def _build_ollama_messages(
     return messages
 
 
+_OLLAMA_TLS = threading.local()
+
+
+class _KeepAliveResponse:
+    """Thin adapter exposing readline()/read()/close() over an http.client response."""
+
+    def __init__(self, conn: http.client.HTTPConnection, resp: http.client.HTTPResponse, pool_key: str) -> None:
+        self._conn = conn
+        self._resp = resp
+        self._pool_key = pool_key
+        self._closed = False
+
+    def readline(self) -> bytes:
+        return self._resp.readline()
+
+    def read(self) -> bytes:
+        return self._resp.read()
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self._resp.close()
+        except Exception:  # noqa: BLE001
+            pass
+        if not getattr(self, "_finished", False):
+            _drop_ollama_conn(self._pool_key)
+
+    def mark_finished(self) -> None:
+        self._finished = True
+
+    def __enter__(self) -> "_KeepAliveResponse":
+        return self
+
+    def __exit__(self, *_exc: Any) -> None:
+        self.close()
+
+
+def _get_ollama_conn(parsed: urllib.parse.ParseResult, timeout: float) -> tuple[http.client.HTTPConnection, str]:
+    pool: dict[str, http.client.HTTPConnection] = getattr(_OLLAMA_TLS, "pool", None) or {}
+    _OLLAMA_TLS.pool = pool
+    key = f"{parsed.scheme}://{parsed.netloc}"
+    conn = pool.get(key)
+    if conn is not None:
+        conn.timeout = max(2.0, float(timeout))
+        return conn, key
+    if parsed.scheme == "https":
+        conn = http.client.HTTPSConnection(parsed.hostname or "127.0.0.1", parsed.port or 443, timeout=max(2.0, float(timeout)))
+    else:
+        conn = http.client.HTTPConnection(parsed.hostname or "127.0.0.1", parsed.port or 80, timeout=max(2.0, float(timeout)))
+    pool[key] = conn
+    return conn, key
+
+
+def _drop_ollama_conn(key: str) -> None:
+    pool: dict[str, http.client.HTTPConnection] | None = getattr(_OLLAMA_TLS, "pool", None)
+    if not pool:
+        return
+    old = pool.pop(key, None)
+    if old is not None:
+        try:
+            old.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def _post_ollama_chat(
     base_url: str,
     payload: dict[str, Any],
@@ -339,28 +408,37 @@ def _post_ollama_chat(
     stream: bool = False,
 ) -> Any:
     url = normalize_ollama_url(base_url)
+    parsed = urllib.parse.urlparse(url)
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    req = urllib.request.Request(
-        f"{url}/api/chat",
-        data=body,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        resp = urllib.request.urlopen(req, timeout=max(2.0, float(timeout)))
-    except urllib.error.HTTPError as exc:
-        detail = ""
-        try:
-            detail = exc.read().decode("utf-8", errors="replace")
-        except Exception:  # noqa: BLE001
-            detail = str(exc)
-        raise RuntimeError(f"Ollama HTTP {exc.code}: {detail}") from exc
+    headers = {"Content-Type": "application/json", "Connection": "keep-alive"}
+    last_exc: Exception | None = None
 
-    if stream:
-        return resp
-    with resp:
-        raw = resp.read().decode("utf-8", errors="replace")
-    return json.loads(raw) if raw else {}
+    for attempt in range(2):
+        conn, key = _get_ollama_conn(parsed, timeout)
+        try:
+            conn.request("POST", "/api/chat", body=body, headers=headers)
+            resp = conn.getresponse()
+            if resp.status >= 400:
+                detail = resp.read().decode("utf-8", errors="replace")
+                resp.close()
+                raise RuntimeError(f"Ollama HTTP {resp.status}: {detail}")
+            if stream:
+                return _KeepAliveResponse(conn, resp, key)
+            try:
+                raw = resp.read().decode("utf-8", errors="replace")
+            finally:
+                resp.close()
+            return json.loads(raw) if raw else {}
+        except RuntimeError:
+            raise
+        except (http.client.HTTPException, OSError) as exc:
+            last_exc = exc
+            _drop_ollama_conn(key)
+            if attempt == 1:
+                raise
+    if last_exc is not None:
+        raise last_exc
+    return {}
 
 
 def _is_tools_unsupported_error(err: Exception) -> bool:
@@ -407,6 +485,7 @@ def ollama_chat(
             "model": model,
             "messages": messages,
             "stream": False,
+            "keep_alive": "15m",
             "options": options,
         }
         if send_think_false:
@@ -520,6 +599,7 @@ def ollama_chat_stream(
             "model": model,
             "messages": messages,
             "stream": True,
+            "keep_alive": "15m",
             "options": options,
         }
         if send_think_false:
@@ -595,6 +675,8 @@ def ollama_chat_stream(
                                         yield pending
                                         pending = ""
                 if isinstance(obj, dict) and obj.get("done"):
+                    if hasattr(resp, "mark_finished"):
+                        resp.mark_finished()
                     if trace_meta is not None:
                         if obj.get("prompt_eval_count"):
                             trace_meta["input_tokens"] = trace_meta.get("input_tokens", 0) + int(obj["prompt_eval_count"])

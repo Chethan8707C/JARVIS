@@ -316,8 +316,10 @@ def test_rrf_memory_weather_briefing_and_research() -> None:
 def test_brain_wrapped_tools_schemas_and_hud_ui_wiring() -> None:
     orig_env = os.environ.get("GEMINI_API_KEY")
     os.environ["GEMINI_API_KEY"] = "AIzaSyMockUnitSchemaTestKey123456"
+    orig_routing_pref = None
     try:
         br = brain_mod.JarvisBrain(persist_history=False)
+        orig_routing_pref = br.get_routing_mode()
         wrapped_list = br._build_tools_list()
         assert len(wrapped_list) == 64  # 62 ALL_TOOLS + set_persona + set_voice_style
         # Validate every wrapped tool produces a valid google.genai FunctionDeclaration
@@ -362,6 +364,11 @@ def test_brain_wrapped_tools_schemas_and_hud_ui_wiring() -> None:
         assert tmeta.get("loop_triggers"), f"Expected loop_triggers recorded: {tmeta}"
         assert tmeta.get("input_tokens", 0) > 0
     finally:
+        if orig_routing_pref is not None:
+            try:
+                brain_mod.save_jarvis_pref("routing_mode", orig_routing_pref)
+            except Exception:  # noqa: BLE001
+                pass
         if orig_env is None:
             os.environ.pop("GEMINI_API_KEY", None)
         else:

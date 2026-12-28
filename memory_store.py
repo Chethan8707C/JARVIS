@@ -865,6 +865,14 @@ def merge_auto_extracted_memories(
             ):
                 if not clean_key or not clean_val:
                     continue
+                is_url = clean_val.lower().startswith(("http://", "https://"))
+                if not is_url:
+                    # Reject relative non-drive paths (e.g. 'vs code/internship/Jarvis') from auto-memory.
+                    if not (
+                        clean_val.startswith("\\\\")
+                        or re.match(r"^[a-zA-Z]:[/\\]", clean_val)
+                    ):
+                        continue
                 norm = _norm_key(clean_key)
                 if not norm:
                     continue
@@ -872,7 +880,7 @@ def merge_auto_extracted_memories(
                 prev_val = str(prev.get("value", "")) if isinstance(prev, dict) else ""
                 if prev_val == clean_val:
                     continue
-                cat = "url" if clean_val.lower().startswith(("http://", "https://")) else "path"
+                cat = "url" if is_url else "path"
                 data["shortcuts"][norm] = {
                     "name": clean_key,
                     "value": clean_val,

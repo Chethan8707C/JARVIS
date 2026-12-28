@@ -7,6 +7,7 @@ from ctypes import wintypes
 import difflib
 import os
 import re
+import subprocess
 import sys
 import time
 from datetime import datetime
@@ -867,3 +868,131 @@ def send_file_to_phone(file_path_or_name: str) -> str:
         wait_timeout=12.0,
     )
     return msg
+
+
+def _match_child_dir(parent: Path, raw_name: str) -> Path | None:
+    """Find a child directory of parent matching raw_name ignoring case, spaces, underscores, and hyphens."""
+    target = re.sub(r"[\s_\-]+", "", (raw_name or "").strip().lower())
+    if not target or not parent.is_dir():
+        return None
+    try:
+        for entry in parent.iterdir():
+            if not entry.is_dir():
+                continue
+            norm = re.sub(r"[\s_\-]+", "", entry.name.lower())
+            if norm == target:
+                return entry
+    except OSError:
+        return None
+    return None
+
+
+def _resolve_explorer_folder_chain(raw_text: str) -> Path | None:
+    """Resolve spoken File Explorer folder chains (e.g. 'open file explorer in that go to vs code folder ... open Jarvis folder')."""
+    txt = (raw_text or "").strip()
+    if not txt:
+        return None
+    direct = Path(os.path.expanduser(txt.strip("\"'")))
+    if (direct.is_absolute() or re.match(r"^[a-zA-Z]:[/\\]", txt)) and direct.is_dir():
+        return direct.resolve()
+
+    low = re.sub(r"\s+", " ", txt.lower()).strip().rstrip(".!,")
+    if not re.search(r"\b(?:file\s*explorer|explorer)\b", low):
+        return None
+
+    # Handle comma-separated tail (e.g. 'open explorer and go to vs code, internship, jarvis')
+    steps: list[str] = []
+    if "," in low:
+        after_dir_verb = re.findall(r"\b(?:go\s+to|goto|navigate\s+to|enter|into)\s+([^.?!]+)$", low)
+        if after_dir_verb and "," in after_dir_verb[-1]:
+            comma_parts = [
+                re.sub(r"\s+(?:folder|directory)$", "", p.strip()).strip()
+                for p in after_dir_verb[-1].split(",")
+            ]
+            comma_parts = [
+                p for p in comma_parts if p and p not in ("file explorer", "explorer", "it", "that")
+            ]
+            if len(comma_parts) >= 2:
+                steps = comma_parts
+    # Extract ordered folder segments from phrases like 'go to X', 'open X', 'into X', 'in X folder'
+    if not steps:
+        raw_steps = re.findall(
+            r"\b(?:go\s+to|goto|open|navigate\s+to|enter|into)\s+(?:the\s+|my\s+)?([a-z0-9][a-z0-9 _\-]{0,36}?)(?:\s+folder|\s+directory|\s+in\b|\s+and\b|\s+then\b|,|$)",
+            low,
+        )
+        skip_tokens = {"file", "file explorer", "explorer", "it", "that", "there", "this", "windows explorer"}
+        for seg in raw_steps:
+            cleaned = re.sub(r"\s+(?:folder|directory)$", "", seg.strip()).strip()
+            if not cleaned or cleaned in skip_tokens or cleaned in ("in that", "that folder"):
+                continue
+            if not steps or steps[-1] != cleaned:
+                steps.append(cleaned)
+    if not steps:
+        return None
+
+    known_roots: list[Path] = [
+        Path.home() / "Desktop",
+        Path.home() / "Documents",
+        Path.home() / "Downloads",
+        Path.home() / "Videos",
+        Path.home() / "Pictures",
+        Path.home() / "Music",
+        Path.home(),
+    ]
+    if sys.platform == "win32":
+        for drv in ("C:\\", "D:\\", "E:\\"):
+            dp = Path(drv)
+            if dp.is_dir():
+                known_roots.insert(0, dp)
+
+    special_first: dict[str, Path] = {
+        "desktop": Path.home() / "Desktop",
+        "documents": Path.home() / "Documents",
+        "downloads": Path.home() / "Downloads",
+        "videos": Path.home() / "Videos",
+        "pictures": Path.home() / "Pictures",
+        "music": Path.home() / "Music",
+        "home": Path.home(),
+        "c drive": Path("C:\\"),
+        "d drive": Path("D:\\"),
+    }
+
+    first_norm = steps[0].lower()
+    candidates: list[Path] = []
+    if first_norm in special_first and special_first[first_norm].is_dir():
+        candidates.append(special_first[first_norm])
+    for root in known_roots:
+        hit = _match_child_dir(root, steps[0])
+        if hit is not None and hit not in candidates:
+            candidates.append(hit)
+
+    for start in candidates:
+        curr = start
+        ok = True
+        for seg in steps[1:]:
+            nxt = _match_child_dir(curr, seg)
+            if nxt is None:
+                ok = False
+                break
+            curr = nxt
+        if ok and curr.is_dir():
+            return curr.resolve()
+    return None
+
+
+def open_folder_in_explorer(target: str) -> str:
+    """Open an existing directory explicitly in Windows File Explorer (never VS Code)."""
+    if sys.platform != "win32":
+        return "File Explorer is only supported on Windows."
+    resolved = _resolve_explorer_folder_chain(target)
+    if resolved is None or not resolved.is_dir():
+        return f"I couldn't find a matching folder for '{target}' on disk."
+    try:
+        subprocess.Popen(["explorer.exe", str(resolved)])
+        time.sleep(0.35)
+        win = _win._find_window_by_process_or_title(("explorer.exe",), title_substr=resolved.name)
+        if win is not None:
+            _win._focus_window(win[0])
+        return f"Opened {resolved} in File Explorer."
+    except OSError as exc:
+        return f"Failed to open {resolved} in File Explorer: {exc}"

@@ -1243,8 +1243,10 @@ class JarvisApplication:
             self._listen_interrupt_event.set()
             self._set_state("THINKING")
 
+            stt_holder: list[Future | None] = [None]
             if item[0] == "USER_ASYNC":
                 _kind, _msg_id, stt_future, audio_wav = item
+                stt_holder[0] = stt_future
                 text = "(Voice command)"
                 alternatives: list[str] = []
                 # Give Google STT a brief 50ms check in case it already resolved;
@@ -1358,6 +1360,16 @@ class JarvisApplication:
                 if self._stop_event.is_set():
                     break
                 last_tid = self.brain.get_last_trace_id() if hasattr(self.brain, "get_last_trace_id") else ""
+                if last_tid and text == "(Voice command)" and stt_holder[0] is not None:
+                    def _patch_trace_q(fut: Future, _tid: str = last_tid) -> None:
+                        try:
+                            cands, _e = fut.result()
+                            if cands:
+                                from trace_store import update_trace_query
+                                update_trace_query(_tid, cands[0])
+                        except Exception:  # noqa: BLE001
+                            pass
+                    stt_holder[0].add_done_callback(_patch_trace_q)
                 if stream_msg_id[0] is None and clean_reply and self.hud is not None:
                     self._hud_add_jarvis_message(clean_reply, emotion=emotion, trace_id=last_tid)
                 elif stream_msg_id[0] is not None and last_tid and clean_reply and self.hud is not None:
@@ -1369,6 +1381,16 @@ class JarvisApplication:
 
                 emotion, display_reply = extract_emotion_for_display(reply)
                 last_tid = self.brain.get_last_trace_id() if hasattr(self.brain, "get_last_trace_id") else ""
+                if last_tid and text == "(Voice command)" and stt_holder[0] is not None:
+                    def _patch_trace_q2(fut: Future, _tid: str = last_tid) -> None:
+                        try:
+                            cands, _e = fut.result()
+                            if cands:
+                                from trace_store import update_trace_query
+                                update_trace_query(_tid, cands[0])
+                        except Exception:  # noqa: BLE001
+                            pass
+                    stt_holder[0].add_done_callback(_patch_trace_q2)
                 self._hud_add_jarvis_message(display_reply, emotion=emotion, trace_id=last_tid)
 
                 if self.voice.has_audio_output:
@@ -1640,7 +1662,7 @@ class JarvisApplication:
                         interrupt_event=self._listen_interrupt_event,
                         on_audio_level=self.hud.set_audio_level if self.hud else None,
                         wait_timeout=7.0,
-                        max_duration=12.0,
+                        max_duration=30.0,
                     )
                     if self.hud is not None:
                         self.hud.set_audio_level(0.0)
@@ -1730,7 +1752,7 @@ class JarvisApplication:
                     interrupt_event=self._listen_interrupt_event,
                     on_audio_level=self.hud.set_audio_level if self.hud else None,
                     wait_timeout=7.0,
-                    max_duration=12.0,
+                    max_duration=30.0,
                     promote_event=self._promote_active_event,
                 )
                 if self.hud is not None:

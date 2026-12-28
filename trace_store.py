@@ -172,6 +172,22 @@ def record_trace(
     return trace_id
 
 
+def update_trace_query(trace_id: str, query: str) -> bool:
+    """Replace placeholder '(Voice command)' query text once async STT resolves."""
+    tid = (trace_id or "").strip()
+    clean_q = redact_credentials(query or "").strip()[:4000]
+    if not tid or not clean_q:
+        return False
+    with _TRACES_LOCK:
+        with _connect_locked() as conn:
+            cur = conn.execute(
+                "UPDATE traces SET query = ? WHERE trace_id = ?",
+                (clean_q, tid),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+
 def set_trace_feedback(trace_id: str, rating: int, note: str = "") -> bool:
     """Attach user feedback (+1 helpful / -1 needs work) to a recorded trace."""
     tid = (trace_id or "").strip()

@@ -407,11 +407,29 @@ def _find_window_by_process_or_title(
 
 
 def _focus_window(hwnd: int) -> None:
-    """Restore and bring a Win32 window to the foreground."""
+    """Restore and bring a Win32 window to the foreground reliably even across background lock."""
     user32 = ctypes.windll.user32
     if user32.IsIconic(hwnd):
         user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-    user32.SetForegroundWindow(hwnd)
+    if int(user32.GetForegroundWindow() or 0) == int(hwnd):
+        return
+    try:
+        # Windows blocks SetForegroundWindow from background threads unless Alt was tapped or threads attach.
+        fg_hwnd = int(user32.GetForegroundWindow() or 0)
+        kernel32 = ctypes.windll.kernel32
+        cur_tid = int(kernel32.GetCurrentThreadId())
+        fg_tid = int(user32.GetWindowThreadProcessId(fg_hwnd, None)) if fg_hwnd else 0
+        attached = False
+        if fg_tid and fg_tid != cur_tid:
+            attached = bool(user32.AttachThreadInput(fg_tid, cur_tid, True))
+        try:
+            user32.BringWindowToTop(hwnd)
+            user32.SetForegroundWindow(hwnd)
+        finally:
+            if attached:
+                user32.AttachThreadInput(fg_tid, cur_tid, False)
+    except Exception:  # noqa: BLE001
+        user32.SetForegroundWindow(hwnd)
 
 
 def _snapshot_visible_hwnds() -> set[int]:
@@ -575,6 +593,9 @@ _APP_PROCESS_ALIASES: dict[str, tuple[str, ...]] = {
     "terminal": ("WindowsTerminal.exe",),
     "cmd": ("cmd.exe",),
     "powershell": ("powershell.exe", "pwsh.exe"),
+    "riot": ("RiotClientUx.exe", "Riot Client.exe", "RiotClientServices.exe"),
+    "riot client": ("RiotClientUx.exe", "Riot Client.exe", "RiotClientServices.exe"),
+    "valorant": ("VALORANT-Win64-Shipping.exe", "VALORANT.exe", "RiotClientUx.exe", "Riot Client.exe"),
 }
 
 

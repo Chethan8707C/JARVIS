@@ -612,7 +612,15 @@
     drawSonarPlatform(cx, 224, ember, pulse);
   }
 
+  let reactorRafId = 0;
+  let pendingUpdateRafId = 0;
+  const pendingMessageUpdates = new Map();
+
   function drawReactor(now) {
+    if (document.hidden) {
+      reactorRafId = 0;
+      return;
+    }
     const dt = Math.min(0.05, (now - anim.lastFrame) / 1000);
     anim.lastFrame = now;
 
@@ -642,12 +650,12 @@
 
     if (currentUiTheme === "jarvis") {
       drawJarvisOrb(cx, cy, tSec, pulse, waveBoost, profile);
-      requestAnimationFrame(drawReactor);
+      reactorRafId = requestAnimationFrame(drawReactor);
       return;
     }
     if (currentUiTheme === "ultron") {
       drawUltronOrb(cx, cy, tSec, pulse, waveBoost, profile);
-      requestAnimationFrame(drawReactor);
+      reactorRafId = requestAnimationFrame(drawReactor);
       return;
     }
 
@@ -775,8 +783,15 @@
     ctx.stroke();
     ctx.restore();
 
-    requestAnimationFrame(drawReactor);
+    reactorRafId = requestAnimationFrame(drawReactor);
   }
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && !reactorRafId) {
+      anim.lastFrame = performance.now();
+      reactorRafId = requestAnimationFrame(drawReactor);
+    }
+  });
 
   function setState(state) {
     const normalized = String(state || "STANDBY").toUpperCase();
@@ -1110,24 +1125,45 @@
     }
   }
 
+  function flushPendingMessageUpdates() {
+    pendingUpdateRafId = 0;
+    if (pendingMessageUpdates.size === 0) return;
+    const batch = Array.from(pendingMessageUpdates.entries());
+    pendingMessageUpdates.clear();
+    const entries = transcriptLog.getElementsByClassName("log-entry");
+    for (const [key, payload] of batch) {
+      for (let i = entries.length - 1; i >= 0; i -= 1) {
+        if (entries[i].dataset.msgId === key) {
+          entries[i].dataset.rawText = payload.text;
+          const body = entries[i].querySelector(".log-body");
+          if (body) {
+            renderRichMessageBody(body, payload.text);
+          }
+          if (payload.traceId && entries[i].classList.contains("sender-jarvis")) {
+            const rightMeta = entries[i].querySelector(".log-meta-right");
+            attachFeedbackButtons(entries[i], rightMeta, payload.traceId);
+          }
+          updateMiniStripText("JARVIS", payload.text);
+          break;
+        }
+      }
+    }
+  }
+
   function updateMessage(id, text, traceId) {
     if (id === undefined || id === null) return;
     const key = String(id);
-    const entries = transcriptLog.getElementsByClassName("log-entry");
-    for (let i = entries.length - 1; i >= 0; i -= 1) {
-      if (entries[i].dataset.msgId === key) {
-        entries[i].dataset.rawText = String(text || "");
-        const body = entries[i].querySelector(".log-body");
-        if (body) {
-          renderRichMessageBody(body, text);
-        }
-        if (traceId && entries[i].classList.contains("sender-jarvis")) {
-          const rightMeta = entries[i].querySelector(".log-meta-right");
-          attachFeedbackButtons(entries[i], rightMeta, traceId);
-        }
-        updateMiniStripText("JARVIS", text);
-        break;
-      }
+    const prev = pendingMessageUpdates.get(key);
+    pendingMessageUpdates.set(key, {
+      text: String(text || ""),
+      traceId: traceId || (prev && prev.traceId) || "",
+    });
+    if (document.hidden) {
+      flushPendingMessageUpdates();
+      return;
+    }
+    if (!pendingUpdateRafId) {
+      pendingUpdateRafId = requestAnimationFrame(flushPendingMessageUpdates);
     }
   }
 
@@ -2655,7 +2691,7 @@
   setupCanvasDPI();
   updateClock();
   setInterval(updateClock, 1000);
-  requestAnimationFrame(drawReactor);
+  reactorRafId = requestAnimationFrame(drawReactor);
 
   window.addEventListener("pywebviewready", hydrateInitialState);
   if (window.pywebview && window.pywebview.api) {

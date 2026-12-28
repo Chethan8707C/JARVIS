@@ -5,9 +5,10 @@ from __future__ import annotations
 import array
 import asyncio
 import atexit
-from collections import deque
+from collections import OrderedDict, deque
 from concurrent.futures import ThreadPoolExecutor
 from difflib import SequenceMatcher
+import hashlib
 import json
 import math
 import os
@@ -180,6 +181,88 @@ EMOTION_DELTAS: dict[str, tuple[int, int]] = {
     "caring": (-2, -4),
     "neutral": (0, 0),
 }
+
+
+_TTS_CACHE_LOCK = threading.Lock()
+_TTS_CACHE_DIR = Path(tempfile.gettempdir()) / "jarvis_tts_cache"
+_TTS_CACHE_MAX_CHARS = 160
+_TTS_CACHE_MAX_MEM_ITEMS = 96
+_TTS_CACHE_MAX_DISK_FILES = 160
+_TTS_MEM_CACHE: "OrderedDict[str, bytes]" = OrderedDict()
+_DEFAULT_MIXER_IDLE_SEC = 30.0
+
+
+def _tts_cache_key(text: str, voice: str, pitch: str, rate: str) -> str:
+    raw = f"{voice}|{pitch}|{rate}|{text.strip()}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
+
+
+def _is_tts_cache_path(path: str) -> bool:
+    if not path:
+        return False
+    try:
+        return Path(path).resolve().parent == _TTS_CACHE_DIR.resolve()
+    except OSError:
+        return False
+
+
+def _get_cached_tts_path(key: str) -> str | None:
+    if not key:
+        return None
+    cache_file = _TTS_CACHE_DIR / f"{key}.mp3"
+    with _TTS_CACHE_LOCK:
+        if key in _TTS_MEM_CACHE:
+            _TTS_MEM_CACHE.move_to_end(key)
+            if cache_file.is_file():
+                return str(cache_file)
+            try:
+                _TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+                cache_file.write_bytes(_TTS_MEM_CACHE[key])
+                return str(cache_file)
+            except OSError:
+                return None
+    if cache_file.is_file():
+        try:
+            data = cache_file.read_bytes()
+            if len(data) > 128:
+                with _TTS_CACHE_LOCK:
+                    _TTS_MEM_CACHE[key] = data
+                    _TTS_MEM_CACHE.move_to_end(key)
+                    while len(_TTS_MEM_CACHE) > _TTS_CACHE_MAX_MEM_ITEMS:
+                        _TTS_MEM_CACHE.popitem(last=False)
+                return str(cache_file)
+        except OSError:
+            return None
+    return None
+
+
+def _store_cached_tts_bytes(key: str, data: bytes) -> str | None:
+    if not key or len(data) <= 128:
+        return None
+    try:
+        _TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        cache_file = _TTS_CACHE_DIR / f"{key}.mp3"
+        tmp_file = _TTS_CACHE_DIR / f"{key}.{os.getpid()}.{threading.get_ident()}.tmp"
+        tmp_file.write_bytes(data)
+        os.replace(tmp_file, cache_file)
+        with _TTS_CACHE_LOCK:
+            _TTS_MEM_CACHE[key] = data
+            _TTS_MEM_CACHE.move_to_end(key)
+            while len(_TTS_MEM_CACHE) > _TTS_CACHE_MAX_MEM_ITEMS:
+                _TTS_MEM_CACHE.popitem(last=False)
+        try:
+            files = sorted(_TTS_CACHE_DIR.glob("*.mp3"), key=lambda p: p.stat().st_mtime)
+            if len(files) > _TTS_CACHE_MAX_DISK_FILES:
+                for old in files[: len(files) - _TTS_CACHE_MAX_DISK_FILES]:
+                    try:
+                        old.unlink()
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+        return str(cache_file)
+    except OSError:
+        return None
 
 
 def _shift_signed_value(base: str, delta: int, unit: str) -> str:
@@ -1395,8 +1478,26 @@ class VoiceEngine:
 
         is_active = mode == "active"
         was_promoted = False
-        silence_limit = 0.45 if is_active else 0.65
-        phrase_limit = max_duration if is_active else 4.5
+        try:
+            active_silence_sec = max(
+                0.35, float(os.getenv("JARVIS_SILENCE_TIMEOUT_SEC", "2.0") or "2.0")
+            )
+        except ValueError:
+            active_silence_sec = 2.0
+        try:
+            passive_silence_sec = max(
+                0.35, float(os.getenv("JARVIS_PASSIVE_SILENCE_SEC", "2.0") or "2.0")
+            )
+        except ValueError:
+            passive_silence_sec = 2.0
+        try:
+            passive_max_sec = max(
+                4.5, float(os.getenv("JARVIS_PASSIVE_MAX_SEC", "20.0") or "20.0")
+            )
+        except ValueError:
+            passive_max_sec = 20.0
+        silence_limit = active_silence_sec if is_active else passive_silence_sec
+        phrase_limit = max_duration if is_active else passive_max_sec
 
         with self._mic_lock:
             try:
@@ -1422,7 +1523,7 @@ class VoiceEngine:
                         promote_event.clear()
                         is_active = True
                         was_promoted = True
-                        silence_limit = 0.45
+                        silence_limit = active_silence_sec
                         phrase_limit = max_duration
                         wait_seconds = 0.0
 
@@ -1452,23 +1553,22 @@ class VoiceEngine:
                             on_audio_level(level_norm)
 
                     vad_gate = getattr(self, "_vad_gate", _VAD_GATE)
-                    oscillatory = _is_oscillatory_pcm(pcm)
-                    pcm_16k_chunk = (
-                        _resample_16k(pcm, stream.sample_rate) if oscillatory else pcm
-                    )
 
                     if not speaking:
                         pre_roll.append(pcm)
                         wait_seconds += chunk_dur
 
                         onset_ok = rms >= self._threshold
-                        if onset_ok and not is_active and oscillatory:
-                            vad_ok, _vscore = vad_gate.is_speech_chunk(
-                                pcm_16k_chunk,
-                                baseline_rms=self._baseline_rms,
-                                min_rms_floor=max(60.0, self._threshold * 0.85),
-                            )
-                            onset_ok = vad_ok
+                        if onset_ok and not is_active:
+                            oscillatory = _is_oscillatory_pcm(pcm)
+                            if oscillatory:
+                                pcm_16k_chunk = _resample_16k(pcm, stream.sample_rate)
+                                vad_ok, _vscore = vad_gate.is_speech_chunk(
+                                    pcm_16k_chunk,
+                                    baseline_rms=self._baseline_rms,
+                                    min_rms_floor=max(60.0, self._threshold * 0.85),
+                                )
+                                onset_ok = vad_ok
 
                         if onset_ok:
                             speaking = True
@@ -1491,12 +1591,26 @@ class VoiceEngine:
                         frames.append(pcm)
                         speech_seconds += chunk_dur
                         chunk_voiced = rms >= self._threshold * 0.85
-                        if chunk_voiced and not is_active and oscillatory:
-                            chunk_voiced, _ = vad_gate.is_speech_chunk(
-                                pcm_16k_chunk,
-                                baseline_rms=self._baseline_rms,
-                                min_rms_floor=max(50.0, self._threshold * 0.75),
-                            )
+                        if chunk_voiced:
+                            oscillatory = _is_oscillatory_pcm(pcm)
+                            if not is_active and oscillatory:
+                                pcm_16k_chunk = _resample_16k(pcm, stream.sample_rate)
+                                chunk_voiced, _ = vad_gate.is_speech_chunk(
+                                    pcm_16k_chunk,
+                                    baseline_rms=self._baseline_rms,
+                                    min_rms_floor=max(50.0, self._threshold * 0.75),
+                                )
+                            elif is_active and speech_seconds >= 0.8:
+                                # Ignore non-speech breathing/fan hum after speech onset so silence timeout completes cleanly.
+                                if not oscillatory:
+                                    chunk_voiced = False
+                                else:
+                                    pcm_16k_chunk = _resample_16k(pcm, stream.sample_rate)
+                                    chunk_voiced, _ = vad_gate.is_speech_chunk(
+                                        pcm_16k_chunk,
+                                        baseline_rms=self._baseline_rms,
+                                        min_rms_floor=max(45.0, self._threshold * 0.65),
+                                    )
                         if chunk_voiced:
                             voiced_chunks += 1
                             silence_seconds = 0.0
@@ -1583,20 +1697,25 @@ class VoiceEngine:
             return False
 
     def transcribe_offline_faster_whisper(self, audio_data: sr.AudioData) -> str:
-        """Transcribe AudioData locally via faster-whisper when offline or strict local."""
+        """Transcribe AudioData locally via faster-whisper using in-memory float32 PCM (avoids PyAV container issues)."""
         model = self._load_faster_whisper_model()
         if not model:
             return ""
-        tmp_wav = ""
         try:
-            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
-                tmp_wav = tf.name
-                tf.write(audio_data.get_wav_data(convert_rate=16000, convert_width=2))
+            import numpy as np
+
+            raw_pcm = audio_data.get_raw_data(convert_rate=16000, convert_width=2)
+            audio_f32 = np.frombuffer(raw_pcm, dtype=np.int16).astype(np.float32) / 32768.0
             kws = ", ".join(get_wake_keywords()[:6])
-            prompt_hint = f"J.A.R.V.I.S. assistant command. Keywords: {kws}" if kws else None
+            extra_terms = "Riot Client, Valorant, Google account, File Explorer, VS Code, Internship, Settings, Display"
+            prompt_hint = (
+                f"J.A.R.V.I.S. assistant command. Keywords: {kws}, {extra_terms}"
+                if kws
+                else f"J.A.R.V.I.S. assistant command. Keywords: {extra_terms}"
+            )
             try:
                 segs, _info = model.transcribe(
-                    tmp_wav,
+                    audio_f32,
                     beam_size=1,
                     vad_filter=True,
                     initial_prompt=prompt_hint,
@@ -1608,7 +1727,7 @@ class VoiceEngine:
                     cpu_model = self._load_faster_whisper_model(force_cpu=True)
                     if cpu_model:
                         segs, _info = cpu_model.transcribe(
-                            tmp_wav,
+                            audio_f32,
                             beam_size=1,
                             vad_filter=True,
                             initial_prompt=prompt_hint,
@@ -1619,12 +1738,6 @@ class VoiceEngine:
         except Exception as exc:  # noqa: BLE001
             VoiceEngine._FASTER_WHISPER_ERROR = str(exc)
             return ""
-        finally:
-            if tmp_wav and os.path.exists(tmp_wav):
-                try:
-                    os.unlink(tmp_wav)
-                except OSError:
-                    pass
 
     def transcribe_candidates(self, audio_data: sr.AudioData) -> tuple[list[str], str | None]:
         """Transcribe AudioData honoring strict 'local', 'cloud', or 'auto' STT modes."""
@@ -1924,10 +2037,29 @@ class VoiceEngine:
         profile: dict[str, str],
         emotion: str,
     ) -> str:
+        # Check bounded disk/memory cache for concise recurring phrases (<0.2ms vs ~2s Edge-TTS call).
+        cache_key = ""
+        if len(chunk) <= _TTS_CACHE_MAX_CHARS:
+            dp, dr = EMOTION_DELTAS.get(emotion, (0, 0))
+            pitch_str = _shift_signed_value(profile["pitch"], dp, "Hz")
+            rate_str = _shift_signed_value(profile["rate"], dr, "%")
+            cache_key = _tts_cache_key(chunk, profile["voice"], pitch_str, rate_str)
+            cached = _get_cached_tts_path(cache_key)
+            if cached is not None:
+                return cached
+
         fd, path = tempfile.mkstemp(prefix="jarvis_tts_", suffix=".mp3")
         os.close(fd)
         try:
             cls._synthesize_with_retry(chunk, path, profile, emotion=emotion)
+            if cache_key and os.path.isfile(path):
+                try:
+                    cached_stored = _store_cached_tts_bytes(cache_key, Path(path).read_bytes())
+                    if cached_stored is not None:
+                        cls._safe_remove_temp_file(path)
+                        return cached_stored
+                except OSError:
+                    pass
             return path
         except Exception:
             cls._safe_remove_temp_file(path)
@@ -1966,6 +2098,8 @@ class VoiceEngine:
 
     @staticmethod
     def _safe_remove_temp_file(path: str) -> None:
+        if _is_tts_cache_path(path):
+            return
         for _ in range(5):
             try:
                 if os.path.exists(path):
@@ -1975,6 +2109,51 @@ class VoiceEngine:
                 time.sleep(0.06)
             except OSError:
                 return
+
+    def _cancel_mixer_idle_quit(self) -> None:
+        timer = getattr(self, "_mixer_idle_timer", None)
+        if timer is not None:
+            try:
+                timer.cancel()
+            except Exception:  # noqa: BLE001
+                pass
+            self._mixer_idle_timer = None
+
+    def _schedule_mixer_idle_quit(self) -> None:
+        self._cancel_mixer_idle_quit()
+        try:
+            idle_sec = float(os.getenv("JARVIS_MIXER_IDLE_SEC", str(_DEFAULT_MIXER_IDLE_SEC)) or _DEFAULT_MIXER_IDLE_SEC)
+        except ValueError:
+            idle_sec = _DEFAULT_MIXER_IDLE_SEC
+        if idle_sec <= 0:
+            try:
+                if pygame.mixer.get_init():
+                    pygame.mixer.music.stop()
+                    pygame.mixer.music.unload()
+                    pygame.mixer.quit()
+            except pygame.error:
+                pass
+            return
+
+        def _release_if_idle() -> None:
+            lock = getattr(self, "_speak_lock", None)
+            if lock is not None and not lock.acquire(blocking=False):
+                return
+            try:
+                if not getattr(self, "_is_tts_playing", False) and pygame.mixer.get_init():
+                    pygame.mixer.music.stop()
+                    pygame.mixer.music.unload()
+                    pygame.mixer.quit()
+            except pygame.error:
+                pass
+            finally:
+                if lock is not None:
+                    lock.release()
+
+        t = threading.Timer(idle_sec, _release_if_idle)
+        t.daemon = True
+        self._mixer_idle_timer = t
+        t.start()
 
     def _play_mp3_file(
         self,
@@ -2057,6 +2236,7 @@ class VoiceEngine:
         profile = VOICE_PROFILES.get(self._voice_profile, VOICE_PROFILES[DEFAULT_VOICE_PROFILE])
 
         with self._speak_lock:
+            self._cancel_mixer_idle_quit()
             self._stop_speaking_event.clear()
             self._is_tts_playing = True
             temp_paths: list[str] = []
@@ -2092,10 +2272,10 @@ class VoiceEngine:
                     if pygame.mixer.get_init():
                         pygame.mixer.music.stop()
                         pygame.mixer.music.unload()
-                        # Release audio output handle when idle so Bluetooth HFP mics stay free.
-                        pygame.mixer.quit()
                 except pygame.error:
                     pass
+                # Keep mixer warm across rapid commands; auto-release after idle window for BT HFP mics.
+                self._schedule_mixer_idle_quit()
                 for path in temp_paths:
                     self._safe_remove_temp_file(path)
 
@@ -2115,10 +2295,10 @@ class VoiceEngine:
                     rest = tail
                     is_first_chunk = False
                     continue
-            if is_first_chunk and not ready and len(rest) >= 48:
-                comma_m = re.search(r",\s+", rest[22:])
-                if comma_m:
-                    split_at = 22 + comma_m.end()
+            if is_first_chunk and not ready and len(rest) >= 26:
+                clause_m = re.search(r"[,;:]\s+", rest[10:])
+                if clause_m:
+                    split_at = 10 + clause_m.end()
                     ready.append(rest[:split_at].strip())
                     rest = rest[split_at:]
                     is_first_chunk = False
@@ -2139,6 +2319,7 @@ class VoiceEngine:
         profile = VOICE_PROFILES.get(self._voice_profile, VOICE_PROFILES[DEFAULT_VOICE_PROFILE])
 
         with self._speak_lock:
+            self._cancel_mixer_idle_quit()
             self._stop_speaking_event.clear()
             raw_acc = ""
             tag_end_idx = 0
@@ -2146,6 +2327,7 @@ class VoiceEngine:
             emotion_resolved = False
             pending_raw_buf = ""
             submitted_any = False
+            last_ui_push_mono = 0.0
 
             play_queue: queue.Queue[Any] = queue.Queue()
             temp_paths: list[str] = []
@@ -2230,12 +2412,17 @@ class VoiceEngine:
                         if not emotion_resolved:
                             continue
 
-                        _, sanitized_full = extract_emotion_and_sanitize(raw_acc)
-                        _, display_full = extract_emotion_for_display(raw_acc)
-                        if on_text_update is not None and sanitized_full:
-                            on_text_update(emotion, sanitized_full)
-                        if on_display_update is not None and display_full:
-                            on_display_update(emotion, display_full)
+                        now_mono = time.monotonic()
+                        if last_ui_push_mono == 0.0 or (now_mono - last_ui_push_mono) >= 0.04:
+                            last_ui_push_mono = now_mono
+                            if on_text_update is not None:
+                                _, sanitized_full = extract_emotion_and_sanitize(raw_acc)
+                                if sanitized_full:
+                                    on_text_update(emotion, sanitized_full)
+                            if on_display_update is not None:
+                                _, display_full = extract_emotion_for_display(raw_acc)
+                                if display_full:
+                                    on_display_update(emotion, display_full)
 
                         if self._audio_output_ready and pending_raw_buf:
                             raw_sentences, pending_raw_buf = self._pop_stream_sentences(
@@ -2294,9 +2481,9 @@ class VoiceEngine:
                     if pygame.mixer.get_init():
                         pygame.mixer.music.stop()
                         pygame.mixer.music.unload()
-                        pygame.mixer.quit()
                 except pygame.error:
                     pass
+                self._schedule_mixer_idle_quit()
                 with temp_lock:
                     for path in temp_paths:
                         self._safe_remove_temp_file(path)
@@ -2306,6 +2493,7 @@ class VoiceEngine:
 
     def cleanup(self) -> None:
         """Release microphone stream and pygame audio resources cleanly on shutdown."""
+        self._cancel_mixer_idle_quit()
         self.stop_speaking()
         _join_warmup_threads(timeout=2.5)
         with self._mic_lock:
